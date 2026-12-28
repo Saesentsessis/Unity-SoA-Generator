@@ -21,5 +21,12 @@
         "com.unity.collections": "2.1.4",
         "com.unity.burst": "1.8.0",
         "com.saesentsessis.unity-collections-specialized": "0.4.0"
-    }
+    },
+    "samples": [
+        {
+            "displayName": "Code Example",
+            "description": "Point masses in both containers, filled and moved by jobs.",
+            "path": "Samples~"
+        }
+    ]
 }
