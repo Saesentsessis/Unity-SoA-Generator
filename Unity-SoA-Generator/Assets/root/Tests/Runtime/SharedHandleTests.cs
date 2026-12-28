@@ -138,14 +138,23 @@ namespace Saesentsessis.DOD.SoA.Tests
 			public void Execute() => Container.SetCapacity(1024);
 		}
 
+		// Only the container itself: for its arrays Unity's check is not reliable (a few in 10,000 get through), the same
+		// as for NativeList.AsArray, because they end with a resize and such handles hide that the memory is Temp
 		[Test]
-		public void Array_OfATempContainer_CantBeUsedInAJob([Values] bool handlePerArray)
+		public void TempContainer_CantBeUsedInAJob([Values] bool handlePerArray)
 		{
-			NativeArray<float> array = handlePerArray
-				? new NativePerArrayEntitySoA(16, Allocator.Temp, NativeArrayOptions.ClearMemory).Speed
-				: new NativeFlaggedEntitySoA(16, Allocator.Temp, NativeArrayOptions.ClearMemory).Speed;
+			var shared = new NativeFlaggedEntitySoA(16, Allocator.Temp, NativeArrayOptions.ClearMemory);
+			var perArray = new NativePerArrayEntitySoA(16, Allocator.Temp, NativeArrayOptions.ClearMemory);
 
-			Assert.Throws<InvalidOperationException>(() => new ReadJob { Values = array }.Schedule().Complete());
+			var exception = Assert.Throws<InvalidOperationException>(() =>
+			{
+				if (handlePerArray)
+					new ResizePerArrayJob { Container = perArray }.Schedule().Complete();
+				else
+					new ResizeSharedJob { Container = shared }.Schedule().Complete();
+			});
+
+			StringAssert.Contains("Temp memory", exception.Message);
 		}
 
 		[Test]
@@ -158,13 +167,6 @@ namespace Saesentsessis.DOD.SoA.Tests
 		}
 
 		private static float Read(NativeArray<float> array) => array[0];
-
-		private struct ReadJob : IJob
-		{
-			[ReadOnly] public NativeArray<float> Values;
-
-			public void Execute() => _ = Values[0];
-		}
 #endif
 	}
 }

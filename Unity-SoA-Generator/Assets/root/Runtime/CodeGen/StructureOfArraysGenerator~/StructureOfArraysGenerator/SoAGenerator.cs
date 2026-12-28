@@ -1459,7 +1459,12 @@ public class SoAGenerator : IIncrementalGenerator
             .AppendLine("public void Dispose()")
             .OpenScope();
 
-        if (perArray == false)
+        if (perArray)
+            writer.AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
+                .AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.CheckExists((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent()
+                .AppendLineRaw("#endif");
+        else
             WriteExistsCheck(writer);
 
         writer.AppendLine("if (IsCreated == false)").IncrementIndent()
@@ -1488,7 +1493,12 @@ public class SoAGenerator : IIncrementalGenerator
             .AppendLine("public JobHandle Dispose(JobHandle inputDeps)")
             .OpenScope();
 
-        if (perArray == false)
+        if (perArray)
+            writer.AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
+                .AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.CheckExists((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent()
+                .AppendLineRaw("#endif");
+        else
             WriteExistsCheck(writer);
 
         writer.AppendLine("if (IsCreated == false)").IncrementIndent()
@@ -1503,8 +1513,7 @@ public class SoAGenerator : IIncrementalGenerator
             writer.AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
                 .AppendLine("SoASafetyHandle.Release((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent();
         else
-            writer.AppendLine("AtomicSafetyHandle.Release(m_Safety);")
-                .AppendLine("m_Safety = default;");
+            writer.AppendLine("AtomicSafetyHandle.Release(m_Safety);");
 
         writer.AppendLineRaw("#endif")
             .AppendLine("_containerPtr = null;")
