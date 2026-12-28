@@ -45,6 +45,8 @@ namespace Game.Simulation
 		public UnsafeEntitySoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 			NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 		{
+			CollectionUtils.CheckCapacityInRange(initialCapacity, MaxCapacity);
+
 			_allocator = allocator;
 			_capacity = initialCapacity;
 

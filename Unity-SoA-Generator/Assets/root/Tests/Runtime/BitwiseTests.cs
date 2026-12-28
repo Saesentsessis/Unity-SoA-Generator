@@ -85,5 +85,13 @@ namespace Saesentsessis.DOD.SoA.Tests
         {
             Assert.AreEqual(8, Bitwise.GetBlockCount(1));
         }
+
+        [Test]
+        public void ComputeByteSize_WithManyFlagsAndElements_DoesNotOverflow()
+        {
+            const int capacity = 2_000_000_000;
+
+            Assert.AreEqual(4L * capacity + 17L * capacity / 8, Bitwise.ComputeByteSize(4, capacity, 17));
+        }
     }
 }

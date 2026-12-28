@@ -11,6 +11,14 @@ namespace Saesentsessis.DOD.SoA.Editor.Tests
 		public bool IsVisible;
 	}
 
+	/// <summary>A size only known at runtime: the container has properties instead of constants.</summary>
+	[GenerateSoA]
+	public struct PreviewRuntimeSizedStruct
+	{
+		public System.Guid Id;
+		public int X;
+	}
+
 	[GenerateSoA(allowFieldHierarchyFlattening: false, allowBooleanBitPacking: false, StructName = "RenamedPreviewSoA",
 		StructNamespace = "Saesentsessis.DOD.SoA.Editor.Tests.Renamed")]
 	public struct PreviewRenamedStruct

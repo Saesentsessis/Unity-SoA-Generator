@@ -43,6 +43,8 @@ public unsafe partial struct UnsafeDataWithStaticsSoA : IStructureOfArrays,
 	public UnsafeDataWithStaticsSoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 		NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 	{
+		CollectionUtils.CheckCapacityInRange(initialCapacity, MaxCapacity);
+
 		_allocator = allocator;
 		_capacity = initialCapacity;
 

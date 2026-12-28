@@ -44,6 +44,9 @@ public unsafe partial struct UnsafeTestDataSoA : IStructureOfArrays,
 	public UnsafeTestDataSoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 		NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 	{
+		CollectionUtils.CheckCapacityInRange(initialCapacity, MaxCapacity);
+		SoAUnsafeUtility.CheckSize<Nested>(8);
+
 		_allocator = allocator;
 		_capacity = initialCapacity;
 
@@ -289,6 +292,7 @@ public unsafe partial struct UnsafeTestDataSoA : IStructureOfArrays,
 		AllocatorManager.AllocatorHandle allocator)
 	{
 		SoAUnsafeUtility.CheckConvertArguments(dataPtr, capacity, ElementSize, FlagCount, Alignment, MaxCapacity);
+		SoAUnsafeUtility.CheckSize<Nested>(8);
 
 		UnsafeTestDataSoA result = default;
 		result._dataPtr = dataPtr;

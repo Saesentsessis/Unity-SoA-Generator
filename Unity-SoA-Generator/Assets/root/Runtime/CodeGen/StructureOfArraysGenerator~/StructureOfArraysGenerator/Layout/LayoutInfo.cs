@@ -5,18 +5,40 @@ public readonly struct LayoutInfo
     public int AlignedSize { get; }
     public int Alignment { get; }
     public int RawSize { get; }
-    public int ChildCount { get; }
 
-    public LayoutInfo(int alignedSize, int alignment, int rawSize, int childCount)
+    /// <summary>
+    /// False if the generator can't know the size: pointers, and system types whose fields are hidden from it. The
+    /// generated code then uses sizeof.
+    /// </summary>
+    public bool IsExact { get; }
+
+    /// <summary>
+    /// Whether an array of this struct would contain padding that arrays of its fields don't have.
+    /// </summary>
+    public bool IsSplittable { get; }
+
+    public LayoutInfo(int alignedSize, int alignment, int rawSize, bool isSplittable = false)
     {
         AlignedSize = alignedSize;
         Alignment = alignment;
         RawSize = rawSize;
-        ChildCount = childCount;
+        IsSplittable = isSplittable;
+        IsExact = true;
     }
 
-    public static LayoutInfo Invalid => new LayoutInfo(0, 0, 0, 0);
+    private LayoutInfo(int nominalSize)
+    {
+        AlignedSize = nominalSize;
+        Alignment = nominalSize;
+        RawSize = nominalSize;
+        IsSplittable = false;
+        IsExact = false;
+    }
 
-    public bool HasPadding => AlignedSize > RawSize;
-    public bool HasChildren => ChildCount > 0;
+    public static LayoutInfo Primitive(int size) => new LayoutInfo(size, size, size);
+
+    /// <summary>
+    /// The generated code rounds such sizes up to 8 bytes, so that the arrays behind them stay aligned.
+    /// </summary>
+    public static LayoutInfo KnownAtRuntime => new LayoutInfo(8);
 }

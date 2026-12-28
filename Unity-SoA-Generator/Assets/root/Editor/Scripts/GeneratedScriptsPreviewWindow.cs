@@ -243,8 +243,8 @@ namespace Saesentsessis.DOD.SoA.Editor
         }
 
         /// <summary>
-        /// Reads the generator-emitted <c>PaddingPerElement</c> const via reflection. Returns 0 when the
-        /// const is absent (e.g. a stale type generated before this metadata was added).
+        /// Reads the generator-emitted <c>PaddingPerElement</c> via reflection: a const, or a property if a field's size
+        /// is only known at runtime. Returns 0 when it is absent (e.g. a stale type generated before it was added).
         /// </summary>
         private static int ReadPaddingPerElement(Type unsafeType)
         {
@@ -253,7 +253,9 @@ namespace Saesentsessis.DOD.SoA.Editor
             if (field != null && field.IsLiteral && field.FieldType == typeof(int))
                 return (int)field.GetRawConstantValue();
 
-            return 0;
+            var property = unsafeType.GetProperty("PaddingPerElement", BindingFlags.Public | BindingFlags.Static);
+
+            return property != null ? (int)property.GetValue(null) : 0;
         }
 
         private void PingStructScript(StructEntry entry)

@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 
 namespace Saesentsessis.DOD.SoA
@@ -20,12 +21,12 @@ namespace Saesentsessis.DOD.SoA
 	{
 		internal AtomicSafetyHandle m_Safety;
 
-		public static void Create(SoASafetyHandle* handles, int count)
+		public static void Create(SoASafetyHandle* handles, int count, AllocatorManager.AllocatorHandle allocator)
 		{
 			for (int i = 0; i < count; i++)
 			{
-				handles[i].m_Safety = AtomicSafetyHandle.Create();
-				AtomicSafetyHandle.SetAllowReadOrWriteAccess(handles[i].m_Safety, true);
+				handles[i].m_Safety = CollectionHelper.CreateSafetyHandle(allocator);
+				AtomicSafetyHandle.SetBumpSecondaryVersionOnScheduleWrite(handles[i].m_Safety, true);
 			}
 		}
 
@@ -50,7 +51,11 @@ namespace Saesentsessis.DOD.SoA
 			for (int i = 0; i < count; i++)
 				AtomicSafetyHandle.CheckDeallocateAndThrow(handles[i].m_Safety);
 
-			Release(handles, count);
+			for (int i = 0; i < count; i++)
+			{
+				CollectionHelper.DisposeSafetyHandle(ref handles[i].m_Safety);
+				handles[i] = default;
+			}
 		}
 
 		public static void Release(SoASafetyHandle* handles, int count)
@@ -70,11 +75,16 @@ namespace Saesentsessis.DOD.SoA
 		/// <see cref="CheckWriteAndInvalidateViews"/>.
 		/// </summary>
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		public readonly AtomicSafetyHandle AsView()
+		public readonly AtomicSafetyHandle AsView() => AsView(m_Safety);
+
+		/// <summary>
+		/// The same for a container with one handle for all its arrays.
+		/// </summary>
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static AtomicSafetyHandle AsView(AtomicSafetyHandle handle)
 		{
-			AtomicSafetyHandle view = m_Safety;
-			AtomicSafetyHandle.UseSecondaryVersion(ref view);
-			return view;
+			AtomicSafetyHandle.UseSecondaryVersion(ref handle);
+			return handle;
 		}
 	}
 }

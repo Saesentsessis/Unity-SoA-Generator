@@ -62,6 +62,15 @@ namespace Saesentsessis.DOD.SoA.Editor.Tests
 		}
 
 		[Test]
+		public void Entry_WithASizeOnlyKnownAtRuntime_ShowsIt()
+		{
+			GeneratedScriptsPreviewWindow.StructEntry entry = EntryOf<PreviewRuntimeSizedStruct>();
+
+			Assert.AreEqual("20 bytes", entry.ElementSizeText);
+			Assert.AreEqual("0 bytes", entry.PaddingWasteText);
+		}
+
+		[Test]
 		public void Entry_BitPackingWaste_IsWhatTheFlagsDontUse()
 		{
 			_window.SampleCapacity = 100;

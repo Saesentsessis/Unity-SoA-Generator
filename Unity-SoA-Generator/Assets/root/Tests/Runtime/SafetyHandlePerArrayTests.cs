@@ -252,7 +252,7 @@ namespace Saesentsessis.DOD.SoA.Tests
 		public void SetCapacity_MakesEarlierArraysInvalid()
 		{
 			NativeArray<int> scores = _container.Score;
-			NativeBitArray flags = _container.IsActiveBitArray;
+			SoABitArray flags = _container.IsActiveBitArray;
 
 			_container.SetCapacity(Capacity * 4);
 
@@ -322,7 +322,7 @@ namespace Saesentsessis.DOD.SoA.Tests
 		[BurstCompile]
 		private struct SetEverySecondFlag : IJob
 		{
-			public NativeBitArray Flags;
+			public SoABitArray Flags;
 			public int First;
 
 			public void Execute()
@@ -341,7 +341,7 @@ namespace Saesentsessis.DOD.SoA.Tests
 			{
 				NativeArray<float> speeds = Container.Speed;
 				NativeArray<int> scores = Container.Score;
-				NativeBitArray flags = Container.IsActiveBitArray;
+				SoABitArray flags = Container.IsActiveBitArray;
 
 				speeds[3] = 1.5f;
 				scores[3] = Container.Capacity == Capacity ? 7 : -1;

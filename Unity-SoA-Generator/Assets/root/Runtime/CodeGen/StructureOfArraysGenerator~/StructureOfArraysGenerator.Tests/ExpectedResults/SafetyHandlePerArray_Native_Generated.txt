@@ -20,6 +20,7 @@ using Unity.Jobs;
 using Saesentsessis.DOD.SoA;
 
 [StructLayout(LayoutKind.Sequential)]
+// Its safety handles are native containers instead
 [DebuggerDisplay("Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}")]
 public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 	IDisposable,
@@ -57,14 +58,13 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 	public NativeTestDataSoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 		NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 	{
+		CollectionUtils.CheckAllocator(allocator.Handle);
 		_containerPtr = UnsafeTestDataSoA.Create(initialCapacity, ref allocator, options);
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-		CollectionUtils.CheckAllocator(allocator.Handle);
-
 		_safety = default;
 		fixed (SafetyHandles* handles = &_safety)
-			SoASafetyHandle.Create((SoASafetyHandle*)handles, SafetyHandleCount);
+			SoASafetyHandle.Create((SoASafetyHandle*)handles, SafetyHandleCount, allocator);
 #endif
 	}
 
@@ -210,7 +210,7 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 	/// <summary>
 	/// Flag accessor for IsActive as bit array.
 	/// </summary>
-	public unsafe NativeBitArray IsActiveBitArray
+	public unsafe SoABitArray IsActiveBitArray
 	{
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		get
@@ -218,10 +218,10 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
 			_safety.__containerSafety.CheckRead();
 #endif
-			var unsafeResult = _containerPtr->IsActiveBitArray;
-			var result = NativeBitArrayUnsafeUtility.ConvertExistingDataToNativeBitArray(unsafeResult.Ptr, unsafeResult.Capacity / 8, AllocatorManager.None);
+			var result = new SoABitArray(_containerPtr->IsActiveBitArray);
+
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-			NativeBitArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, _safety.IsActiveSafety.AsView());
+			SoAUnsafeUtility.SetAtomicSafetyHandle(ref result, _safety.IsActiveSafety.AsView());
 #endif
 			return result;
 		}
@@ -238,6 +238,7 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 		_safety.Child_ValueSafety.CheckRead();
 		_safety.Child_TagSafety.CheckRead();
 #endif
+		CollectionUtils.CheckIndexInRange(index, _containerPtr->Capacity);
 		return _containerPtr->GetChild(index);
 	}
 

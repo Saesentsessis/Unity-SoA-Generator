@@ -23,11 +23,11 @@ public unsafe partial struct UnsafeTestDataSoA : IStructureOfArrays,
 	INativeDisposable,
 	IEquatable<UnsafeTestDataSoA>
 {
-	public const int MaxCapacity = 536870911;
+	public const int MaxCapacity = 2147483584;
 	public const int ElementSize = 4;
 	public const int PaddingPerElement = 0;
 	public const int FlagCount = 1;
-	public const int Alignment = 4;
+	public const int Alignment = 8;
 
 	[NativeDisableUnsafePtrRestriction]
 	private void* _dataPtr;
@@ -43,12 +43,13 @@ public unsafe partial struct UnsafeTestDataSoA : IStructureOfArrays,
 	public UnsafeTestDataSoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 		NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 	{
+		CollectionUtils.CheckCapacityInRange(initialCapacity, MaxCapacity);
+
 		_allocator = allocator;
 		_capacity = initialCapacity;
 
 		var byteSize = Bitwise.ComputeByteSize(ElementSize, _capacity, FlagCount);
-		CollectionUtils.CheckByteSizeInRange(byteSize, int.MaxValue);
-		_dataPtr = _allocator.Allocate((int)byteSize, Alignment, 1);
+		_dataPtr = SoAUnsafeUtility.Allocate(ref _allocator, byteSize, Alignment);
 
 		if ((options & NativeArrayOptions.ClearMemory) == 0)
 			return;
@@ -173,8 +174,7 @@ public unsafe partial struct UnsafeTestDataSoA : IStructureOfArrays,
 		if (newCapacity > 0)
 		{
 			var byteSize = Bitwise.ComputeByteSize(ElementSize, newCapacity, FlagCount);
-			CollectionUtils.CheckByteSizeInRange(byteSize, int.MaxValue);
-			newDataPtr = _allocator.Allocate((int)byteSize, Alignment, 1);
+			newDataPtr = SoAUnsafeUtility.Allocate(ref _allocator, byteSize, Alignment);
 
 			if (Capacity > 0)
 			{

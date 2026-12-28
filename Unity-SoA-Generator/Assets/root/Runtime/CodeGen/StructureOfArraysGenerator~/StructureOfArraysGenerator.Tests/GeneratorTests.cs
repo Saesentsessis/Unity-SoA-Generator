@@ -58,8 +58,8 @@ public class GeneratorTests
 			{
 				GeneratedSources =
 				{
-					(typeof(SoAGenerator), "UnsafeEntitySoA.g.cs", expectedUnsafe),
-					(typeof(SoAGenerator), "NativeEntitySoA.g.cs", expectedNative)
+					(typeof(SoAGenerator), "Game.Simulation.UnsafeEntitySoA.g.cs", expectedUnsafe),
+					(typeof(SoAGenerator), "Game.Simulation.NativeEntitySoA.g.cs", expectedNative)
 				}
 			}
 		};
