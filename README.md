@@ -209,7 +209,7 @@ public struct GravityJob : IJob
   may change the capacity. Fetch them again afterwards. An old one throws an `ObjectDisposedException`.
 - **Containers with `Allocator.Temp`** work within the current frame on the main thread or inside a job, and can't be
   passed to a job. All `Temp` memory shares one safety handle in Unity, so using a *copy* of a disposed `Temp`
-  container isn't noticed.
+  container isn't noticed. Unity can also miss an *array* of a `Temp` container in a job, as with `NativeList.AsArray`.
 
 > [!NOTE]
 > All of these checks need Unity's collections checks: they are on in the Editor and off in normal builds.
