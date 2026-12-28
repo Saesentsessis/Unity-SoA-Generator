@@ -212,7 +212,6 @@ namespace Game.Simulation
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
 			AtomicSafetyHandle.Release(m_Safety);
-			m_Safety = default;
 #endif
 			_containerPtr = null;
 

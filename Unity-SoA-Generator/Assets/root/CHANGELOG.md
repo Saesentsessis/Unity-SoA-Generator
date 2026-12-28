@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Raised `com.saesentsessis.unity-collections-specialized` dependency from 0.2.0 to 0.4.0, which renamed its namespace and assembly from `Unity.Collections.Specialized` to `Saesentsessis.Collections`. The runtime assembly and the generated code use the new names.
   - **Migration:** the generator's own API is unchanged. If your code uses Unity Collections Specialized directly, replace `using Unity.Collections.Specialized;` with `using Saesentsessis.Collections;`, and the assembly name in assembly definitions that reference it by name.
-- `Dispose(JobHandle)` of native containers throws if the given dependency misses a job that uses the container, like Unity's own containers. Before, the memory was freed while that job was still running.
+- `Dispose(JobHandle)` of native containers throws if the given dependency misses a job that uses the container, like Unity's own containers. Before, the memory was freed while that job was still running. Disposing the container again afterwards throws as well.
 
 ### Fixed
 

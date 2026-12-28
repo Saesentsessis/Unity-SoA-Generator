@@ -33,7 +33,11 @@ namespace Saesentsessis.DOD.SoA.Tests
 			_container = new NativePerArrayEntitySoA(Capacity, Allocator.Persistent, NativeArrayOptions.ClearMemory);
 
 		[TearDown]
-		public void TearDown() => _container.Dispose();
+		public void TearDown()
+		{
+			if (_container.IsCreated)
+				_container.Dispose();
+		}
 
 		[Test]
 		public void Arrays_WrittenInJobsAtTheSameTime_KeepTheirValues()
@@ -119,15 +123,36 @@ namespace Saesentsessis.DOD.SoA.Tests
 		}
 
 		[Test]
-		public void Dispose_Twice_DoesNothing()
+		public void Dispose_OfADefaultContainer_DoesNothing()
 		{
-			_container.Dispose();
-			_container.Dispose();
-
-			Assert.IsFalse(_container.IsCreated);
+			Assert.DoesNotThrow(() => default(NativePerArrayEntitySoA).Dispose());
+			Assert.DoesNotThrow(() => default(NativePerArrayEntitySoA).Dispose(default(JobHandle)).Complete());
+			Assert.DoesNotThrow(() => default(NativeFlaggedEntitySoA).Dispose());
+			Assert.DoesNotThrow(() => default(NativeFlaggedEntitySoA).Dispose(default(JobHandle)).Complete());
 		}
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
+		// Like NativeList
+		[Test]
+		public void Dispose_Twice_Throws([Values] bool handlePerArray, [Values] bool inAJob)
+		{
+			var shared = new NativeFlaggedEntitySoA(Capacity, Allocator.TempJob);
+
+			if (inAJob)
+			{
+				shared.Dispose(default(JobHandle)).Complete();
+				_container.Dispose(default(JobHandle)).Complete();
+			}
+			else
+			{
+				shared.Dispose();
+				_container.Dispose();
+			}
+
+			Assert.Throws<ObjectDisposedException>(() => { if (handlePerArray) _container.Dispose(); else shared.Dispose(); });
+			Assert.Throws<ObjectDisposedException>(() => { if (handlePerArray) _container.Dispose(default(JobHandle)); else shared.Dispose(default(JobHandle)); });
+		}
+
 		[Test]
 		public void SharedHandle_ArraysWrittenInJobsAtTheSameTime_Throws()
 		{

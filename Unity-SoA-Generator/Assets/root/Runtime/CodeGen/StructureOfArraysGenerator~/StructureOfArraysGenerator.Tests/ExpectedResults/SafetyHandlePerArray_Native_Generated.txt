@@ -270,6 +270,10 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 	/// </summary>
 	public void Dispose()
 	{
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+		fixed (SafetyHandles* handles = &_safety)
+			SoASafetyHandle.CheckExists((SoASafetyHandle*)handles, SafetyHandleCount);
+#endif
 		if (IsCreated == false)
 			return;
 
@@ -288,6 +292,10 @@ public unsafe partial struct NativeTestDataSoA : IStructureOfArrays,
 	/// <returns>The handle of the new job. The job depends upon `inputDeps` and releases all resources (memory and safety handles) of this collection.</returns>
 	public JobHandle Dispose(JobHandle inputDeps)
 	{
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+		fixed (SafetyHandles* handles = &_safety)
+			SoASafetyHandle.CheckExists((SoASafetyHandle*)handles, SafetyHandleCount);
+#endif
 		if (IsCreated == false)
 			return inputDeps;
 

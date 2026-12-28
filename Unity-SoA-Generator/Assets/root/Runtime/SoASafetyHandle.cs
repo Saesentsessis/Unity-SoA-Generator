@@ -44,6 +44,18 @@ namespace Saesentsessis.DOD.SoA
 		}
 
 		/// <summary>
+		/// Throws if the container was disposed, and does nothing for a default one, like Unity's containers.
+		/// </summary>
+		public static void CheckExists(SoASafetyHandle* handles, int count)
+		{
+			for (int i = 0; i < count; i++)
+			{
+				if (AtomicSafetyHandle.IsDefaultValue(handles[i].m_Safety) == false)
+					AtomicSafetyHandle.CheckExistsAndThrow(handles[i].m_Safety);
+			}
+		}
+
+		/// <summary>
 		/// Releases nothing if a job still uses one of the arrays.
 		/// </summary>
 		public static void CheckDeallocateAndRelease(SoASafetyHandle* handles, int count)
@@ -52,19 +64,13 @@ namespace Saesentsessis.DOD.SoA
 				AtomicSafetyHandle.CheckDeallocateAndThrow(handles[i].m_Safety);
 
 			for (int i = 0; i < count; i++)
-			{
 				CollectionHelper.DisposeSafetyHandle(ref handles[i].m_Safety);
-				handles[i] = default;
-			}
 		}
 
 		public static void Release(SoASafetyHandle* handles, int count)
 		{
 			for (int i = 0; i < count; i++)
-			{
 				AtomicSafetyHandle.Release(handles[i].m_Safety);
-				handles[i] = default;
-			}
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
