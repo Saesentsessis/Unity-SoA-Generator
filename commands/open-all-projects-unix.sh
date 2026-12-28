@@ -9,6 +9,7 @@
 #   - Unity-Tests/2022.3.62f3
 #   - Unity-Tests/2023.2.22f1
 #   - Unity-Tests/6000.3.1f1
+#   - Unity-Tests/6000.6.1f1
 #
 # Usage:
 #   ./open-all-projects-unix.sh
@@ -84,6 +85,7 @@ PROJECTS=(
     "Unity-Tests/2022.3.62f3"
     "Unity-Tests/2023.2.22f1"
     "Unity-Tests/6000.3.1f1"
+    "Unity-Tests/6000.6.1f1"
 )
 
 echo "Opening Unity projects..."

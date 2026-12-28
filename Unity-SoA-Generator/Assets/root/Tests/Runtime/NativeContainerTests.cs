@@ -236,6 +236,17 @@ namespace Saesentsessis.DOD.SoA.Tests
         }
 
         [Test]
+        public void FlagArray_Length_IsTheCapacityInWholeBlocks()
+        {
+            var active = _container.IsActiveBitArray;
+            var visible = _container.IsVisibleBitArray;
+
+            Assert.GreaterOrEqual(active.Length, _container.Capacity);
+            Assert.Less(active.Length, _container.Capacity + 64);
+            Assert.AreEqual(active.Length, visible.Length);
+        }
+
+        [Test]
         public void Constructor_SetsIsCreatedTrue()
         {
             Assert.IsTrue(_container.IsCreated);

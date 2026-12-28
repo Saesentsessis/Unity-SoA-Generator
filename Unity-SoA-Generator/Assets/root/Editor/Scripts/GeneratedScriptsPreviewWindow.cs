@@ -18,9 +18,6 @@ namespace Saesentsessis.DOD.SoA.Editor
         private static readonly Color NativeExistsColor = new Color(0.40f, 0.85f, 0.40f);
         private static readonly Color NativeMissingColor = new Color(0.90f, 0.40f, 0.40f);
 
-        // Folder glyph for the header Select button.
-        private static readonly GUIContent SelectButtonContent = new GUIContent("\U0001F4C1", "Ping the script declaring this struct");
-
         // Layout metrics.
         private const float LeftMargin = 6f;
         private const float InnerPadding = 6f;
@@ -37,11 +34,30 @@ namespace Saesentsessis.DOD.SoA.Editor
         private const float HelpBoxHeight = 38f;
         private const float TopPadding = 4f;
 
+        // Narrower, the toolbar's texts and the badges would cover each other and the struct names.
+        private const float MinWidth = 520f;
+        private const float MinHeight = 160f;
+
+        internal IReadOnlyList<StructEntry> Entries => _entries;
+
+        internal int SampleCapacity
+        {
+            get => _sampleCapacity;
+            set
+            {
+                _sampleCapacity = Mathf.Max(1, value);
+                RebuildEntries();
+            }
+        }
+
+        // The mini button's own padding leaves no room for an icon.
+        private static GUIStyle SelectButtonStyle => _selectButtonStyle ??= new GUIStyle(EditorStyles.miniButton) { padding = new RectOffset(2, 2, 2, 2) };
+
         private static float LineHeight => EditorGUIUtility.singleLineHeight;
         private static float Spacing => EditorGUIUtility.standardVerticalSpacing;
         private static float RowStep => LineHeight + Spacing;
 
-        private struct Badge
+        internal struct Badge
         {
             public string Text;
             public bool Enabled;
@@ -53,7 +69,7 @@ namespace Saesentsessis.DOD.SoA.Editor
         /// All display strings are precomputed during <see cref="RebuildEntries"/> so the repaint
         /// loop performs no string interpolation, boxing, or reflection.
         /// </summary>
-        private sealed class StructEntry
+        internal sealed class StructEntry
         {
             public string StructName;
             public string StructKey;
@@ -74,10 +90,15 @@ namespace Saesentsessis.DOD.SoA.Editor
             public string NativeStatusText;
         }
 
+        private static GUIStyle _selectButtonStyle;
+
         private readonly List<StructEntry> _entries = new List<StructEntry>();
         private readonly Dictionary<string, bool> _foldoutStates = new Dictionary<string, bool>();
         private readonly Dictionary<string, MonoScript> _scriptCache = new Dictionary<string, MonoScript>();
         private readonly GUIContent _measureContent = new GUIContent();
+
+        // A built-in icon: Unity 2022.3 draws nothing for a folder emoji.
+        private GUIContent _selectButtonContent;
 
         private int _sampleCapacity = DefaultSampleCapacity;
         private string _summaryText = string.Empty;
@@ -94,6 +115,8 @@ namespace Saesentsessis.DOD.SoA.Editor
 
         private void OnEnable()
         {
+            minSize = new Vector2(MinWidth, MinHeight);
+            _selectButtonContent = new GUIContent(EditorGUIUtility.IconContent("Folder Icon").image, "Ping the script declaring this struct");
             RebuildEntries();
         }
 
@@ -151,6 +174,7 @@ namespace Saesentsessis.DOD.SoA.Editor
                         new Badge { Text = BadgeText("Flatten", attribute.AllowFieldHierarchyFlattening), Enabled = attribute.AllowFieldHierarchyFlattening },
                         new Badge { Text = BadgeText("BitPack", attribute.AllowBooleanBitPacking), Enabled = attribute.AllowBooleanBitPacking },
                         new Badge { Text = BadgeText("Native", attribute.GenerateNativeContainer), Enabled = attribute.GenerateNativeContainer },
+                        new Badge { Text = BadgeText("Handle per Array", attribute.SafetyHandlePerArray), Enabled = attribute.SafetyHandlePerArray },
                     },
                 };
 
@@ -219,8 +243,8 @@ namespace Saesentsessis.DOD.SoA.Editor
         }
 
         /// <summary>
-        /// Reads the generator-emitted <c>PaddingPerElement</c> const via reflection. Returns 0 when the
-        /// const is absent (e.g. a stale type generated before this metadata was added).
+        /// Reads the generator-emitted <c>PaddingPerElement</c> via reflection: a const, or a property if a field's size
+        /// is only known at runtime. Returns 0 when it is absent (e.g. a stale type generated before it was added).
         /// </summary>
         private static int ReadPaddingPerElement(Type unsafeType)
         {
@@ -229,7 +253,9 @@ namespace Saesentsessis.DOD.SoA.Editor
             if (field != null && field.IsLiteral && field.FieldType == typeof(int))
                 return (int)field.GetRawConstantValue();
 
-            return 0;
+            var property = unsafeType.GetProperty("PaddingPerElement", BindingFlags.Public | BindingFlags.Static);
+
+            return property != null ? (int)property.GetValue(null) : 0;
         }
 
         private void PingStructScript(StructEntry entry)
@@ -257,7 +283,7 @@ namespace Saesentsessis.DOD.SoA.Editor
         /// Locates the MonoScript that declares the given struct. Plain structs do not resolve via
         /// MonoScript.GetClass(), so the file text is scanned for the declaration instead.
         /// </summary>
-        private static MonoScript ResolveScript(Type type)
+        internal static MonoScript ResolveScript(Type type)
         {
             var declarationPattern = new Regex($@"\bstruct\s+{Regex.Escape(type.Name)}\b");
 
@@ -362,10 +388,7 @@ namespace Saesentsessis.DOD.SoA.Editor
             EditorGUI.BeginChangeCheck();
             var newCapacity = EditorGUI.DelayedIntField(fieldRect, _sampleCapacity, EditorStyles.toolbarTextField);
             if (EditorGUI.EndChangeCheck())
-            {
-                _sampleCapacity = Mathf.Max(1, newCapacity);
-                RebuildEntries();
-            }
+                SampleCapacity = newCapacity;
 
             x += CapacityFieldWidth + BadgeGap;
             var refreshRect = new Rect(x, 0f, RefreshButtonWidth, toolbarHeight);
@@ -438,7 +461,7 @@ namespace Saesentsessis.DOD.SoA.Editor
 
             // Select button pinned to the rightmost position of the header.
             var selectRect = new Rect(rect.xMax - SelectButtonWidth, rect.y, SelectButtonWidth, rect.height);
-            if (GUI.Button(selectRect, SelectButtonContent, EditorStyles.miniButton))
+            if (GUI.Button(selectRect, _selectButtonContent, SelectButtonStyle))
                 PingStructScript(entry);
 
             var badgeX = selectRect.x - BadgeGap;
@@ -471,7 +494,9 @@ namespace Saesentsessis.DOD.SoA.Editor
             GUI.color = previousColor;
         }
 
-        private bool IsExpanded(string key)
+        internal void SetExpanded(string key, bool expanded) => _foldoutStates[key] = expanded;
+
+        internal bool IsExpanded(string key)
         {
             _foldoutStates.TryGetValue(key, out var expanded);
             return expanded;

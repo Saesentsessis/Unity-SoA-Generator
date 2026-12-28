@@ -290,7 +290,7 @@ namespace Saesentsessis.DOD.SoA.Tests
         [Test]
         public void Constants_MaxCapacity_AccountsForFlags()
         {
-            Assert.AreEqual(int.MaxValue / UnsafeFlaggedEntitySoA.ElementSize, UnsafeFlaggedEntitySoA.MaxCapacity);
+            Assert.AreEqual(int.MaxValue / 64 * 64, UnsafeFlaggedEntitySoA.MaxCapacity);
         }
 
         [Test]

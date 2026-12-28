@@ -2,7 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Unity.Collections;
-using Unity.Collections.Specialized;
+using Unity.Collections.LowLevel.Unsafe;
+using Saesentsessis.Collections;
 
 namespace Saesentsessis.DOD.SoA
 {
@@ -40,9 +41,38 @@ namespace Saesentsessis.DOD.SoA
 			if (((ulong)dataPtr & (ulong)(alignment - 1)) != 0)
 				throw new ArgumentException(
 					$"Buffer at 0x{(ulong)dataPtr:X} is not aligned to {alignment} bytes.", nameof(dataPtr));
-
-			CollectionUtils.CheckByteSizeInRange(Bitwise.ComputeByteSize(elementSize, capacity, flagCount), int.MaxValue);
 		}
+
+		/// <summary>
+		/// Allocates the block of a generated container. Counts in cache lines instead of bytes, because allocators take
+		/// an <c>int</c>: bytes would end at 2 GB.
+		/// </summary>
+		public static void* Allocate(ref AllocatorManager.AllocatorHandle allocator, long byteSize, int alignment)
+		{
+			const int blockSize = 64;
+			long blockCount = (byteSize + blockSize - 1) / blockSize;
+
+			CollectionUtils.CheckByteSizeInRange(blockCount, int.MaxValue);
+			return allocator.Allocate(blockSize, alignment, (int)blockCount);
+		}
+
+		/// <summary>
+		/// Throws if a type is larger or smaller than the generator calculated.
+		/// </summary>
+		[Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
+		public static void CheckSize<T>(int generatedSize) where T : unmanaged
+		{
+			if (sizeof(T) != generatedSize)
+				throw new InvalidOperationException(
+					$"The SoA generator expected a type of {generatedSize} bytes, but it has {sizeof(T)}. Please report this with the type's definition.");
+		}
+
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+		public static void SetAtomicSafetyHandle(ref SoABitArray array, AtomicSafetyHandle safety)
+		{
+			array.m_Safety = safety;
+		}
+#endif
 
 		/// <summary>
 		/// The number of bytes a buffer must span to back a container of type

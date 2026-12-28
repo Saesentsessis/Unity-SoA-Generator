@@ -65,7 +65,7 @@ namespace Saesentsessis.DOD.SoA
 		/// </returns>
 		public static long ComputeByteSize(int elementSize, int capacity, int flagCount)
 		{
-			return AlignUp((long)elementSize * capacity, 8) + GetBlockCount(capacity) * flagCount;
+			return AlignUp((long)elementSize * capacity, 8) + (long)GetBlockCount(capacity) * flagCount;
 		}
 
 		/// <summary>
@@ -75,7 +75,7 @@ namespace Saesentsessis.DOD.SoA
 		/// <returns>The minimum number of 8-bit bytes needed to store the specified capacity.</returns>
 		public static int GetBlockCount(int capacity)
 		{
-			return (AlignUp(capacity, 64) >> 6) << 3;
+			return (int)(AlignUp((long)capacity, 64) >> 3);
 		}
 	}
 }

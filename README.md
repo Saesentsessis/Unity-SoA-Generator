@@ -11,69 +11,68 @@
 
 </div>
 
-A high-performance C# Source Generator designed exclusively for Unity's Burst Compiler
-and Job System. It automatically transforms standard C# structs into purely unmanaged,
-tightly packed Structure of Arrays (SoA) containers.
+Turns a C# struct into a Structure of Arrays (SoA) container for Unity's Burst compiler and Job System: one block of
+unmanaged memory that holds an array per field.
 
-Zero allocations. Zero GC pressure. 100% Burst compatible.
+```C#
+[GenerateSoA(GenerateNativeContainer = true)]
+public struct PointMass
+{
+    public float3 Position;
+    public float InverseMass;
+    public bool IsActive;
+}
+
+// Generated: NativePointMassSoA with the arrays Position, InverseMass and IsActiveBitArray
+```
 
 ## The Problem & The Solution
 
-In Data-Oriented Design (DOD), Array of Structs (AoS) layouts cause massive CPU
-cache-miss penalties during linear iteration because irrelevant data is pulled into
-the L1 cache. Structure of Arrays (SoA) solves this by separating fields into contiguous
-parallel arrays, maximizing the hardware prefetcher.
+A loop over an array of structs loads whole structs into the cache, even if it only needs one field. With an array per
+field, the loop loads only what it uses, and Burst can process several elements at once. Writing such a container by
+hand means pointer arithmetic for every field, and again after every change to the struct.
 
-Writing and maintaining SoA containers manually is tedious, error-prone, and destroys
-code readability.
-
-**This generator automates the entire process.** By simply tagging a struct with
-`[GenerateSoA]` attribute, the generator evaluates memory layout at compile time
-and emits a highly optimized, Burst-ready native container, that handles dynamic
-resizing, custom cache-line alignment, and unmanaged memory allocation.
+**This generator writes it for you.** Tag a struct with `[GenerateSoA]`, and the container is there after the next
+compile.
 
 ## Core Features
 
-- **Burst-First Architecture:** Generated containers use raw pointers, `UnsafeUtils.MemCpy`,
-and mathematical bit-shifting. No managed arrays, no spans, no overhead.
-- **Dual-Block Vertical Bit-Packing:** Booleans are automatically stripped from the
-primitive data block and packed into 64-bit aligned native bit arrays at the tail of the
-allocation. Saves up to 87.5% of memory per boolean with zero multithreading race conditions.
-- **Deep Hierarchy Flattening:** Automatically decomposes nested structs, calculates
-their absolute byte offsets, and reconstructs them on the stack.
-- **Access Modifier Bypass:** Reconstructs structs containing private or readonly fields
-without requiring custom constructors or `partial` keyword.
-- **Job System Integration:** Natively implements `INativeDisposable` for seamless
-integration into `JobHandle` dependency chains.
-- **Safe Native Container:** Optionally generates a safe `NativeContainer` that replaces raw
-`*` pointers with `NativeArray<T>` and `NativeBitArray`, protected by Unity's safety checks.
-- **Zero-Copy Memory Views:** Reinterprets memory you already own (arena sub-allocations,
-native plugin buffers, an existing container) as an SoA container without copying, mirroring
-`NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray`.
+- **One allocation per container.** All arrays sit behind each other, ordered so that every one starts aligned.
+- **One bit per `bool`.** Flags become bit arrays instead of taking a byte each. Two jobs can write two different flags
+  of the same element, because every flag has its own memory.
+- **No padding.** Nested structs that contain padding are split into an array per field. A getter can put them together
+  again, private and `readonly` fields included.
+- **Safe container.** `Native{Name}SoA` hands out `NativeArray<T>`s that the Job System checks like Unity's own
+  containers: missing dependencies, freed memory and arrays from before a resize throw an exception.
+- **Raw container.** `Unsafe{Name}SoA` hands out plain pointers.
+- **Works on memory you already have**, without copying it.
+- **Clear errors.** A struct that can't have a container is a compile error with the reason, not broken code.
 
 ## Unity-SoA vs. Cysharp's SoA Generator
 
-Cysharp makes incredible tools, and their [StructureOfArraysGenerator](https://github.com/Cysharp/StructureOfArraysGenerator)
-is the gold standard for general .NET applications. However, standard .NET memory management
-is incompatible with Unity's High-Performance C# (HPC#) ecosystem.
+[StructureOfArraysGenerator](https://github.com/Cysharp/StructureOfArraysGenerator) by Cysharp works in .NET and Unity
+and generates a view over a managed `byte[]` with a `Span<T>` per field. Choose it for code that runs outside of Burst
+and jobs. This generator is made for them:
 
-This generator is built explicitly from the ground up for **Unity.**
-
-| Feature                 | General .NET SoA               | This Generator                                  |
-|-------------------------|--------------------------------|-------------------------------------------------|
-| **Memory Allocation**   | Array Pooling/`Memory<T>`      | `AllocatorManager`(Temp, TempJob, Persistent)   |
-| **Burst Compatibility** | Limited(`Span` restrictions)   | 100% Native (Raw `void*` and `UnsafeUtility`)   |
-| **Boolean Packing**     | 1 byte per `bool`(87.5% waste) | **Dual-Block Bit Arrays** (Perfect density)     |
-| **Multithreading**      | Standard C# Threading          | Unity Job System Safety(`AtomicSafetyHandle`)   |
-| **Cache Alignment**     | CLR Default                    | Explicit Cache-Line padding                     |
-| **Disposal**            | Garbage Collected (GC)         | Native `Dispose(JobHandle)` dependency tracking |
+|               | Cysharp's generator       | This generator                                                    |
+|---------------|---------------------------|-------------------------------------------------------------------|
+| **Memory**    | Managed `byte[]`          | Any Unity allocator (`Temp`, `TempJob`, `Persistent`, your own)   |
+| **Arrays**    | `Span<T>`                 | `NativeArray<T>` or pointers                                      |
+| **`bool`**    | 1 byte                    | 1 bit (optional)                                                  |
+| **Jobs**      | -                         | Checked by the Job System, `Dispose(JobHandle)`                   |
 
 ## Requirements
 
 - Unity **2022.3** or newer
-- [`com.saesentsessis.unity-collections-specialized`](https://github.com/Saesentsessis/Unity-Collections-Specialized) **0.2.0** or newer
+- [`com.saesentsessis.unity-collections-specialized`](https://github.com/Saesentsessis/Unity-Collections-Specialized) **0.4.0** or newer
 - [`com.unity.collections`](https://docs.unity3d.com/Packages/com.unity.collections@latest) **2.1.4** or newer
 - [`com.unity.burst`](https://docs.unity3d.com/Packages/com.unity.burst@latest) **1.8.0** or newer
+
+The generated code becomes part of the assembly your struct is in, so that assembly needs:
+
+- **Allow 'unsafe' Code**: in the assembly definition, or in the Player settings for scripts without one
+- in an assembly definition, references to `com.saesentsessis.unity-soa-generator.Runtime`, `Saesentsessis.Collections`,
+  `Unity.Collections`, `Unity.Burst` and `Unity.Mathematics`
 
 ## Installation
 
@@ -90,8 +89,8 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.2.0",
-    "com.saesentsessis.unity-soa-generator": "1.0.2"
+    "com.saesentsessis.unity-collections-specialized": "0.4.0",
+    "com.saesentsessis.unity-soa-generator": "1.1.0"
   },
   "scopedRegistries": [
     {
@@ -108,7 +107,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-SoA-Generator/releases).
-   - _Direct Link:_ [Unity-SoA-Generator-Installer.unitypackage](https://github.com/Saesentsessis/Unity-SoA-Generator/releases/download/1.0.2/Unity-SoA-Generator-Installer.unitypackage)
+   - _Direct Link:_ [Unity-SoA-Generator-Installer.unitypackage](https://github.com/Saesentsessis/Unity-SoA-Generator/releases/download/1.1.0/Unity-SoA-Generator-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -129,18 +128,18 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 You can specify exact release version of this package like this:
 
 ```
-https://github.com/Saesentsessis/Unity-SoA-Generator.git?path=Unity-SoA-Generator/Assets/root#1.0.2
+https://github.com/Saesentsessis/Unity-SoA-Generator.git?path=Unity-SoA-Generator/Assets/root#1.1.0
 ```
 
 ## Quick Start
 
-Define your standard data structure and decorate it with `[GenerateSoA]` attribute.
+Tag a struct:
 
 ```C#
 using Saesentsessis.DOD.SoA.CodeGen;
 using Unity.Mathematics;
 
-namespace Game.Simulation 
+namespace Game.Simulation
 {
     [GenerateSoA(GenerateNativeContainer = true)]
     public struct PointMass
@@ -148,218 +147,132 @@ namespace Game.Simulation
         public float3 Position;
         public float3 PreviousPosition;
         public float3 Velocity;
-        
+
         public float InverseMass;
         public ushort PhysicalMaterialIndex;
-        
+
         public bool IsActive;
         public bool IsPinned;
     }
 }
 ```
 
-Upon compilation, the generator automatically emits two files:
-1. `UnsafePointMassSoA.g.cs`: The core unmanaged memory container utilizing raw pointers
-(`float3* PositionPtr`, `UnsafeBitArray IsActiveBitArray`).
-2. `NativePointMassSoA.g.cs`: A safe, job-ready wrapper utilizing `NativeArray<T>` and
-`NativeBitArray`, protected by Unity's collection checks.
+This generates two containers in the same namespace:
+
+| Container             | Fields                                   | Flags                                  |
+|-----------------------|------------------------------------------|----------------------------------------|
+| `NativePointMassSoA`  | `NativeArray<float3> Velocity`, ...      | `SoABitArray IsActiveBitArray`, ...    |
+| `UnsafePointMassSoA`  | `float3* VelocityPtr`, ...               | `UnsafeBitArray IsActiveBitArray`, ... |
+
+**Window > Saesentsessis > SoA Preview Window** lists every tagged struct with the size of its container.
 
 ## Usage Guide
 
 ### Safe Usage(`Native Container`)
 
-Use the generated `Native{Name}SoA` for safe, bounds-checked operations that integrate
-cleanly with Unity Jobs.
-
 ```C#
-using Unity.Collections;
-using Unity.Jobs;
+var pointMasses = new NativePointMassSoA(10_000, Allocator.TempJob, NativeArrayOptions.ClearMemory);
 
-// Allocate the safe container using a standard Unity allocator.
-var pointMasses = new NativePointMassSoA(10_000, Allocator.TempJob);
+// Take an array out of the container to work with it
+NativeArray<float3> velocities = pointMasses.Velocity;
+velocities[0] = new float3(0f, 1f, 0f);
 
-// Add data (capacity expands automatically like NativeList)
-pointMasses.SetCapacity(50_000);
-
-// Booleans are exposed as Unity NativeBitArray's
+// Flags have the methods of NativeBitArray
+pointMasses.IsPinnedBitArray.Set(0, true);
 bool isPinned = pointMasses.IsPinnedBitArray.IsSet(0);
 
-// Pass parameters directly inside a job as NativeArray<T>'s
-GravityJob addGravityJob = new GravityJob 
-{
-    Velocities = pointMasses.Velocity,
-    Gravity = new float3(0f, -9.81f, 0f)
-};
+// Jobs get the arrays they need
+JobHandle gravity = new GravityJob { Velocities = velocities, Gravity = new float3(0f, -9.81f, 0f) }.Schedule();
 
-// Schedule the job as normal
-JobHandle physicsDeps = addGravityJob.Schedule();
-
-// Dispose and attach to JobHandle dependencies
-physicsDeps = pointMasses.Dispose(physicsDeps);
+// Frees the memory after the job
+pointMasses.Dispose(gravity);
 ```
+
+```C#
+[BurstCompile]
+public struct GravityJob : IJob
+{
+    public NativeArray<float3> Velocities;
+    public float3 Gravity;
+
+    public void Execute()
+    {
+        for (int i = 0; i < Velocities.Length; i++)
+            Velocities[i] += Gravity;
+    }
+}
+```
+
+- **The capacity is fixed until you change it.** The container doesn't count elements and doesn't grow by itself.
+  `SetCapacity` keeps the elements and rounds up to a power of two. New elements are uninitialized.
+- **Arrays end when the capacity changes**, or when a job that writes to the whole container is scheduled, because it
+  may change the capacity. Fetch them again afterwards. An old one throws an `ObjectDisposedException`.
+- **Containers with `Allocator.Temp`** work within the current frame on the main thread or inside a job, and can't be
+  passed to a job. All `Temp` memory shares one safety handle in Unity, so using a *copy* of a disposed `Temp`
+  container isn't noticed.
+
+> [!NOTE]
+> All of these checks need Unity's collections checks: they are on in the Editor and off in normal builds.
 
 ### Advanced Usage (Raw Pointers)
 
-Use the generated `Unsafe{Name}SoA` for maximum performance and direct pointer manipulation
-inside Burst-compiled code.
-
 ```C#
-using Unity.Collections;
-using Unity.Jobs;
+var pointMasses = new UnsafePointMassSoA(10_000, Allocator.Temp, NativeArrayOptions.ClearMemory);
 
-// Allocate the unsafe container
-var pointMasses = new UnsafePointMassSoA(10_000, Allocator.Temp);
-pointMasses.SetCapacity(50_000);
+float3* velocities = pointMasses.VelocityPtr;
+var gravity = new float3(0f, -9.81f, 0f);
 
-// Access raw, contiguous pointer arrays directly inside Burst code
-unsafe
-{
-    float3* velocityPtr = pointMasses.VelocityPtr;
-    float3* velocityEndPtr = velocityPtr + pointMasses.Capacity;
-    float3 gravity = new float3(0f, -9.81f, 0f);
-    
-    while (velocityPtr < velocityEndPtr)
-        *velocityPtr++ += gravity;
-}
+for (int i = 0; i < pointMasses.Capacity; i++)
+    velocities[i] += gravity;
 
-// Booleans are exposed as Unity native UnsafeBitArrays
-bool isPinned = pointMasses.IsPinnedBitArray.IsSet(0);
-
-// Don't forget to free memory when your're done using it.
 pointMasses.Dispose();
 ```
 
+Nothing checks these pointers. They stop being valid when the capacity changes.
+
 ### Reinterpreting Existing Memory
 
-Use `ConvertExistingDataToSoA` to wrap memory you already own, without copying.
+`ConvertExistingDataToSoA` makes a container out of memory you already have, for example from an arena or a native
+plugin:
 
 ```C#
-using Unity.Collections;
-
 AllocatorManager.AllocatorHandle allocator = Allocator.Persistent;
 
-unsafe
-{
-    // Size and align the buffer to the container's layout.
-    long byteSize = UnsafePointMassSoA.GetRequiredByteSize(10_000);
-    void* buffer = allocator.Allocate((int)byteSize, UnsafePointMassSoA.Alignment, 1);
+long byteSize = UnsafePointMassSoA.GetRequiredByteSize(10_000);
+void* buffer = allocator.Allocate((int)byteSize, UnsafePointMassSoA.Alignment, 1);
 
-    // Allocator.None keeps ownership with the caller: Dispose() will not free the buffer.
-    var view = UnsafePointMassSoA.ConvertExistingDataToSoA(buffer, 10_000, Allocator.None);
-    view.VelocityPtr[0] = new float3(0f, -9.81f, 0f);
+// Allocator.None: the memory stays yours, and Dispose() leaves it alone.
+// With any other allocator the container owns the memory, and Dispose() frees it.
+var view = UnsafePointMassSoA.ConvertExistingDataToSoA(buffer, 10_000, Allocator.None);
+view.VelocityPtr[0] = new float3(0f, -9.81f, 0f);
 
-    // Passing a deallocating handle instead transfers ownership, and Dispose() frees the buffer.
-    AllocatorManager.Free(allocator, buffer);
-}
+AllocatorManager.Free(allocator, buffer);
 ```
 
 > [!WARNING]
-> `capacity` is the stride of every field array, not a bounds hint. The buffer must have
-> been laid out for that exact capacity, otherwise every array past the first silently
-> points at the wrong memory. A view created over a non-owning allocator is fixed capacity,
-> since `SetCapacity` reallocates through the allocator it was handed.
-
-## Technical Deep Dive
-
-Understanding how generator manipulates memory is crucial for writing high-performance
-code. Here is what happens under the hood.
-
-### 1. Dual-Block Memory Architecture
-When `allowBooleandBitPacking` is enabled, the generator abandons standard linear memory
-packing. A single `bool` consumes 1 byte in C#, meaning 87.5% of cache line is wasted.
-
-To solve this without introducing memory race conditions between threads, the generator
-splits the unmanaged allocation into two distinct blocks:
-
-1. **The Primitive Block:** Contains all standard, tightly packed, data types
-(`float3`, `int`, etc.).
-2. **The Bit-Array Block:** Padded to the nearest 8-byte boundary, this block packs
-booleans consecutively.
-
-If JobA writes to `IsActive` bit array and JobB writes to `IsPinned` for the same entity
-concurrently, **they will not race**, because the generator maps them to entirely separate
-virtual `UnsafeBitArray` memory slices within the tail block.
-
-### 2. The Stack-Pointer Bypass (AST Flattening)
-
-If your struct contains nested structs or `private` fields, traditional SoA generators
-require you to write mapping constructors or mark the struct as `partial`.
-
-This generator builds an internal **Abstract Syntax Tree (AST)** of your struct's memory
-layout at compile-time, matching the CLR's exact alignment rules. When you call
-`GetPointMass(index)` accessor, it bypasses access modifiers entirely:
-
-```C#
-// Example of generated accessor code
-[MethodImpl(MethodImplOptions.AggressiveInlining)]
-public PointMass GetPointMass(int index)
-{
-    PointMass result = default;
-    byte* resultPtr = (byte*)&result;
-
-    // Writes directly to the stack-allocated memory via calculated byte offsets
-    *(float3*)resultPtr = PositionPtr[index];
-    *(float3*)(resultPtr + 12) = PreviousPositionPtr[index];
-    *(float3*)(resultPtr + 24) = VelocityPtr[index];
-    *(float*)(resultPtr + 36) = InverseMassPtr[index];
-    *(ushort*)(resultPtr + 40) = PhysicalMaterialIndexPtr[index];
-    
-    // Bit arrays are evaluated and cast directly into the stack struct
-    *(bool*)(resultPtr + 42) = IsActiveBitArray.IsSet(index);
-    *(bool*)(resultPtr + 43) = IsPinnedBitArray.IsSet(index);
-
-    return result;
-}
-```
-
-Because the result struct is instantly overwritten, Burst optimizes away the `default`
-initialization entirely. The result is pure CPU register moves.
-
-### 3. Allocation Limits
-
-Due to how the generator intercepts Unity's `AllocatorManager`, bit-packed containers
-safely bypass standard element-size multiplication constraints.
-- Containers consisting **only of primitives** can exceed the 2GB memory address space limit
-safely.
-- Containers utilizing **bit-packing** enforce a strict 2GB overall allocation limit via a
-`CheckByteSizeInRange` guard to prevent integer overflow during block size calculations.
+> The memory must have been laid out for exactly this capacity, because the capacity decides where each array starts.
+> Don't change the capacity of a container that doesn't own its memory.
 
 ## API & Configuration
 
 ### `[GenerateSoA]`
 
-The primary attribute used to mark a struct for SoA generation. It exposes a several
-configuration parameters to dictate the underlying memory architecture.
-- `allowFieldHierarchyFlattening` _(default: true)_<br>
-If set to `true`, the generator recursively decomposes nested structs whose size-to-alignment
-ratio would introduce padding. This guarantees 100% memory density by replacing the nested
-struct's single array accessor with separate, parallel arrays for each constituent primitive
-field.
-- `allowBooleanBitPacking` _(default: true)_<br>
-Transforms `bool` fields into a separate vertically packed bit array block, located after
-all primitive fields. This may introduce a slight padding gap to align the bit block to
-an 8-byte boundary, but eliminates per-boolean byte waste.
-- `StructName` _(default: null)_<br>
-Overrides the generated struct identifier. If null, defaults to `Unsafe{TargetName}SoA`,
-`Native{TargetName}SoA`.
-- `StructNamespace` _(default: null)_<br>
-Overrides the target namespace. If null, generates into the exact same namespace as the
-target struct.
-- `GenerateNativeContainer` _(default: false)_<br>
-Instructs the generator to emit the safe `[NativeContainer]` wrapper structure alongside
-the internal unsafe implementation.
+| Setting                         | Default | Effect |
+|---------------------------------|---------|--------|
+| `allowFieldHierarchyFlattening` | `true`  | Splits nested structs that contain padding into an array per field, named `{Outer}_{Inner}`. |
+| `allowBooleanBitPacking`        | `true`  | Stores a `bool` as one bit. Otherwise it is an array of `bool`. |
+| `StructName`                    | `{Struct}SoA` | Another name. `Unsafe` and `Native` are put in front of it. |
+| `StructNamespace`               | the struct's | Another namespace. |
+| `GenerateNativeContainer`       | `false` | Generates the safe container as well. |
+| `SafetyHandlePerArray`          | `false` | Lets jobs on different arrays run at the same time. See [Safety handle per array](#safety-handle-per-array). |
+
+The containers are `partial`, so you can add your own members to them.
 
 ### `[GenerateSoAUniformAccessor]`
 
-When applied to a nested struct field inside a generated SoA container, this attribute
-instructs the generator to create a convenience getter method that reconstructs the target
-struct on-the-fly for a given index.
-
-> [!NOTE]
-> Accessors are only generated if the structure was flattened.
+Put it on a nested struct that gets split to generate a getter that puts it together again:
 
 ```C#
-[StructLayout(LayoutKind.Sequential)]
 public struct TransformData { public float X; public short Y; }
 
 [GenerateSoA]
@@ -368,44 +281,101 @@ public struct SimulationData
     [GenerateSoAUniformAccessor]
     public TransformData Transform;
 }
+
+// Generated: TransformData GetTransform(int index)
 ```
 
-This generates `public TransformData GetTransform(int index)` inside the SoA container.
+A struct without padding isn't split: it already has an array of its own, and no getter. The getter reads every array
+of the struct, so use the arrays directly in hot loops.
 
-> [!WARNING]
-> If the target struct was flattened due to alignment optimization
-> (`allowFieldHierarchyFlattening = true`), accessing this property requires fetching data
-> from multiple disjoint parallel arrays. This breaks cache locality and will incur multiple
-> CPU cache line fetches, degrading performance compared to direct, per-field array iteration.
-> Use strictly for convenience outside of hot loops.
+### Safety handle per array
+
+By default, all arrays of a native container share one safety handle: for the Job System, a job that writes one array
+writes all of them, so two jobs on different arrays need a dependency. With `SafetyHandlePerArray = true`, each array is
+tracked on its own:
+
+```C#
+[GenerateSoA(GenerateNativeContainer = true, SafetyHandlePerArray = true)]
+public struct Particle
+{
+    public float3 Position;
+    public float Age;
+}
+
+// Both jobs run at the same time, without [NativeDisableContainerSafetyRestriction].
+JobHandle move = new MoveJob { Positions = particles.Position }.Schedule(count, 64);
+JobHandle age = new AgeJob { Ages = particles.Age }.Schedule(count, 64);
+```
+
+- Two jobs that write the same array still need a dependency, and so does a job that gets the whole container.
+- `SetCapacity` and `Dispose` need every array to be free.
+- Builds without collections checks have no safety handles, so the setting costs nothing there.
 
 ## Generated API Surface
 
-The generated `Unsafe{Name}SoA` container implements `IStructureOfArrays`, `IDisposable`,
-and `INativeDisposable`. Its primary API includes:
+Both containers have:
 
-- `public void* DataPtr { get; }`: Dense storage pointer for the entire SoA block.
-- `public int Capacity { get; set; }`: Adjusts the total element capacity, handling internal
-buffer reallocation (`UnsafeUtility.MemCpy`) automatically.
-- `public long ByteSize { get; }`: Returns the total allocated memory footprint in bytes.
-- `public const int Alignment`: Required base-address alignment of the data block, in bytes.
-- `public static long GetRequiredByteSize(int capacity)`: Bytes a buffer must span to back
-the given capacity.
-- `public static Unsafe{Name}SoA ConvertExistingDataToSoA(void* dataPtr, int capacity,
-AllocatorManager.AllocatorHandle allocator)`: Reinterprets an existing buffer as a container
-without copying.
-- **Field Accessors:** Generates strongly-typed pointers for each standard field (e.g.,
-`public float3* VelocityPtr { get; }`).
-- **Flag Accessors:** If bit-packing is enabled, generates block-aligned `UnsafeBitArray`
-properties for each boolean field.
+- `Capacity`, `SetCapacity(int)`, `ByteSize`, `DataPtr`, `Allocator`, `IsCreated`
+- `Dispose()` and `Dispose(JobHandle)`
 
-The `SoAUnsafeUtility` static class complements these with `GetRequiredByteSize<T>` for code
-that is generic over container type, and the shared `CheckConvertArguments` guard used by
-every generated `ConvertExistingDataToSoA`.
+`Unsafe{Name}SoA` also has:
 
-If `GenerateNativeContainer = true` is specified, the `Native{Name}SoA` container mirrors
-this API but replaces raw pointers with `NativeArray<T>` and `NativeBitArray`, integrating
-directly with `AtomicSafetyHandle` for deterministic race-condition detection in Job System.
+- `ElementSize`, `PaddingPerElement`, `FlagCount`, `Alignment`, `MaxCapacity`
+- `GetRequiredByteSize(int capacity)`, `ConvertExistingDataToSoA(...)`
+
+`IStructureOfArrays` is their common interface. `SoAUnsafeUtility.GetRequiredByteSize<T>` is for code that is generic over
+the container.
+
+`SoABitArray`, the type of the flags in the safe container, has the methods of `NativeBitArray`. It is a type of its own
+because Unity allocates memory for every `NativeBitArray` made from existing data. It is a view: don't dispose it.
+
+## Supported Fields
+
+| Field                                               |                                                              |
+|-----------------------------------------------------|--------------------------------------------------------------|
+| Numbers, `char`, `bool`, enums                      | Yes                                                          |
+| Unmanaged structs, also from other assemblies       | Yes                                                          |
+| `Guid`, `DateTime` and other unmanaged system types | Yes                                                          |
+| Auto-properties                                     | Yes, under the property's name                               |
+| Pointers                                            | Raw container only. `IntPtr` works in both.                  |
+| Fixed buffers                                       | Inside a nested struct                                       |
+| `string`, arrays, classes and other managed types   | No                                                           |
+| Generic structs                                     | No as the tagged struct, yes as a field like `Range<float>`  |
+
+What isn't supported is a compile error:
+
+| Code     | Meaning                                                                                        |
+|----------|------------------------------------------------------------------------------------------------|
+| `SOA001` | A field can't be stored in an array                                                            |
+| `SOA002` | The struct is generic or sits in a generic type                                                |
+| `SOA003` | Two structs generate the same container, for example two nested structs with the same name. Set `StructName`. |
+| `SOA004` | You have a type with the container's name already                                              |
+| `SOA005` | A field's name collides with a member of the container, for example `Capacity`                 |
+| `SOA006` | `StructName` or `StructNamespace` isn't a valid name                                           |
+
+## Technical Deep Dive
+
+### Memory layout
+
+```
+| Position | PreviousPosition | Velocity | InverseMass | PhysicalMaterialIndex | gap | IsActive | IsPinned |
+  12 bytes   12 bytes           12 bytes   4 bytes       2 bytes per element     < 8   1 bit      1 bit
+```
+
+Each array takes `Capacity` elements. Arrays with a larger alignment come first, so there are no gaps between them. The
+bit arrays follow at the next multiple of 8 bytes, each in whole blocks of 64 bits.
+
+### Sizes
+
+The generator calculates sizes and offsets while compiling, so they are constants. It can't do that for pointers and
+system types such as `Guid`: with one of them in the struct, `ElementSize` is a property that uses `sizeof`, and that
+array's size per element is rounded up to 8 bytes.
+
+If collections checks are on, every new container compares the calculated sizes with the real ones.
+
+### Limits
+
+A container can hold up to 2,147,483,647 elements (`MaxCapacity`; 63 fewer with flags) and can be larger than 2 GB.
 
 ## License
 

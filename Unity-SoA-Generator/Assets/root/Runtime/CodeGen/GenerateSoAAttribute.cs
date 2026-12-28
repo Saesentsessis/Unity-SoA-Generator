@@ -49,6 +49,18 @@ namespace Saesentsessis.DOD.SoA.CodeGen
         public bool GenerateNativeContainer { get; set; } = false;
 
         /// <summary>
+        /// Gives every array of the native container an <c>AtomicSafetyHandle</c> of its own instead of one shared by
+        /// all of them, so that jobs which use different arrays of one container can run at the same time.
+        /// Two jobs on the same array still need a dependency. Only has an effect together with
+        /// <see cref="GenerateNativeContainer"/>, and costs nothing in builds without collections checks.
+        /// </summary>
+        /// <remarks>
+        /// The arrays the container hands out can be fetched while jobs use them, and stop being valid when the
+        /// container's capacity changes.
+        /// </remarks>
+        public bool SafetyHandlePerArray { get; set; } = false;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="GenerateSoAAttribute"/> class, defining 
         /// layout optimization strategies for the generated container.
         /// </summary>

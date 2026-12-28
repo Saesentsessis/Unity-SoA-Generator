@@ -37,3 +37,7 @@ packages-lock.json
 # Secrets and local environment
 .env
 .env.*
+
+# Generator build output: Unity only needs Runtime/CodeGen/StructureOfArraysGenerator.dll
+**/StructureOfArraysGenerator~/**/bin/
+**/StructureOfArraysGenerator~/**/obj/

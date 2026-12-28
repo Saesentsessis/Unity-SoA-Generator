@@ -10,7 +10,14 @@ permissions:
   contents: write
   checks: write
 
+# Serialize releases so two quick pushes to main can't race to create the
+# same tag/release. Queued runs wait instead of being cancelled mid-publish.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
+  # The version the Installer project is saved with.
   INSTALLER_UNITY_VERSION: 6000.3.16f1
 
 jobs:
@@ -35,10 +42,7 @@ jobs:
 
       - name: Find previous version tag
         id: prev_tag
-        # On the very first release there is no prior tag; this action errors in
-        # that case, so allow it to fail soft. Downstream steps handle an empty
-        # prev_tag (they skip the "Comparison" / commit-summary sections).
-        continue-on-error: true
+        continue-on-error: true # the first release has no earlier tag
         uses: WyriHaximus/github-action-get-previous-tag@v1
 
       - name: Check if tag exists
@@ -101,7 +105,7 @@ jobs:
           fi
 
       - name: Upload release notes as artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: release-notes
           path: ./release.md
@@ -115,7 +119,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@v1.3.1
         with:
           tool-cache: false
           android: true
@@ -128,10 +132,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ./Installer/Library
-          key: Library-Unity-Installer
+          # Content-based key: cache entries are immutable, so a fixed key would
+          # never be refreshed. restore-keys falls back to the newest prior cache.
+          # The package is left out of the key (reimported on top of the cache).
+          key: Library-Unity-Installer-${{ env.INSTALLER_UNITY_VERSION }}-${{ hashFiles('Installer/Assets/**', 'Installer/Packages/**', 'Installer/ProjectSettings/**') }}
+          restore-keys: |
+            Library-Unity-Installer-${{ env.INSTALLER_UNITY_VERSION }}-
 
       - name: Test Unity Installer (EditMode)
-        uses: game-ci/unity-test-runner@v4
+        # Pinned: v4.4.0 (what @v4 points to) looks up the newest game-ci/cli through an unauthenticated GitHub API
+        # call that fails with 403 under the shared rate limit. Fixed by game-ci/unity-test-runner#332, unreleased
+        # as of 2026-11-24: move to the first 4.4.x that includes it.
+        uses: game-ci/unity-test-runner@v4.3.2
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -155,10 +167,16 @@ jobs:
 
           # Reset only tracked files to their committed state
           git reset --hard HEAD
-          echo "Cleaned Unity artifacts and reset tracked files"
+
+          # Remove what opening the project generated (default ProjectSettings assets, packages-lock.json,
+          # UserSettings): unity-builder refuses an untracked file ("Branch is dirty"). Unity runs in Docker as root,
+          # so take the files back first. Ignored files (the cached Library) stay.
+          sudo chown -R "$(id -u):$(id -g)" ./Installer
+          git clean -fd -- ./Installer
+          echo "Cleaned Unity artifacts, reset tracked files and removed untracked ones"
 
       - name: Export Unity Package
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@v5
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -251,8 +269,8 @@ jobs:
           archive="${archives[0]}"
           archive_basename="$(basename "$archive")"
           # OpenUPM consumes the asset via the `githubReleaseAssetName: 'com.saesentsessis.unity-soa-generator-'`
-          # prefix documented in docs/openupm-signing.md. Enforce the contract here so a future
-          # `upm pack` naming change fails CI loudly instead of silently breaking OpenUPM pickup.
+          # prefix (UPM package name from package.json), documented in docs/openupm-signing.md.
+          # Enforce the contract here so a future `upm pack` naming change fails CI loudly.
           if [[ "$archive_basename" != com.saesentsessis.unity-soa-generator-* ]]; then
             printf 'Signed archive basename %q does not begin with the OpenUPM-expected prefix com.saesentsessis.unity-soa-generator- (see docs/openupm-signing.md)\n' "$archive_basename" >&2
             exit 1
@@ -271,97 +289,46 @@ jobs:
           name: signed-upm-package
           path: /tmp/signed-upm-dist/*.tgz
 
-  # --- UNITY TESTS ---
-  # -------------------
+  # --- GENERATOR TESTS (.NET) ---
+  # The expected results are compared as text with Windows line endings, so they run on Windows.
+  test-generator:
+    needs: [check-version-tag]
+    if: needs.check-version-tag.outputs.tag_exists == 'false'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
-  # --- EDIT MODE ---
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
 
-  test-unity-2022-3-62f3-editmode:
+      - name: Run the generator's tests
+        run: dotnet test Unity-SoA-Generator/Assets/root/Runtime/CodeGen/StructureOfArraysGenerator~/StructureOfArraysGenerator.Tests/StructureOfArraysGenerator.Tests.csproj
+
+  # --- UNITY TESTS (full matrix) ---
+  test-unity:
     needs: [build-unity-installer]
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - unityVersion: "2022.3.62f3"
+            projectPath: "./Unity-Tests/2022.3.62f3"
+          - unityVersion: "2023.2.22f1"
+            projectPath: "./Unity-Tests/2023.2.22f1"
+          - unityVersion: "6000.3.1f1"
+            projectPath: "./Unity-Tests/6000.3.1f1"
+          - unityVersion: "6000.6.1f1"
+            projectPath: "./Unity-Tests/6000.6.1f1"
+        testMode: [editmode, playmode, standalone]
     uses: ./.github/workflows/test_unity_plugin.yml
     with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "editmode"
+      projectPath: ${{ matrix.config.projectPath }}
+      unityVersion: ${{ matrix.config.unityVersion }}
+      testMode: ${{ matrix.testMode }}
     secrets: inherit
-
-  test-unity-2023-2-22f1-editmode:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "editmode"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-editmode:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "editmode"
-    secrets: inherit
-
-  # --- PLAY MODE ---
-
-  test-unity-2022-3-62f3-playmode:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "playmode"
-    secrets: inherit
-
-  test-unity-2023-2-22f1-playmode:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "playmode"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-playmode:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "playmode"
-    secrets: inherit
-
-  # --- STANDALONE ---
-
-  test-unity-2022-3-62f3-standalone:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "standalone"
-    secrets: inherit
-
-  test-unity-2023-2-22f1-standalone:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "standalone"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-standalone:
-    needs: [build-unity-installer]
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "standalone"
-    secrets: inherit
-
-  # -------------------
 
   # Atomic publish point — gated on EVERY prerequisite (tests, installer build,
   # signed UPM package, release notes). Downloads all asset artifacts and creates
@@ -376,15 +343,8 @@ jobs:
         prepare-release-notes,
         build-unity-installer,
         build-signed-upm-package,
-        test-unity-2022-3-62f3-editmode,
-        test-unity-2022-3-62f3-playmode,
-        test-unity-2022-3-62f3-standalone,
-        test-unity-2023-2-22f1-editmode,
-        test-unity-2023-2-22f1-playmode,
-        test-unity-2023-2-22f1-standalone,
-        test-unity-6000-3-1f1-editmode,
-        test-unity-6000-3-1f1-playmode,
-        test-unity-6000-3-1f1-standalone,
+        test-generator,
+        test-unity,
       ]
     if: needs.check-version-tag.outputs.tag_exists == 'false'
     outputs:
@@ -432,13 +392,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Cleanup job to remove build artifacts after the atomic publish.
-  # Re-pointed at release-unity-plugin (was: publish-unity-installer) since that
-  # post-release publish job collapsed into release-unity-plugin.
+  # Cleanup job to remove build artifacts after a successful atomic publish.
+  # Runs only on success so artifacts from failed runs stay available for
+  # debugging (they expire per the repo's artifact retention setting).
   cleanup-artifacts:
     runs-on: ubuntu-latest
     needs: [release-unity-plugin]
-    if: always()
+    if: needs.release-unity-plugin.result == 'success'
+    # Deleting artifacts requires actions:write; job-level permissions replace
+    # the workflow-level set, so nothing else is granted here.
+    permissions:
+      actions: write
     steps:
       - name: Delete Unity Package artifacts
         uses: geekyeggo/delete-artifact@v5

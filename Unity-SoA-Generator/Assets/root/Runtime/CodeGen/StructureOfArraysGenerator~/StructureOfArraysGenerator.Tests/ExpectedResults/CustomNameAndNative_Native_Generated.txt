@@ -13,7 +13,7 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using Unity.Burst;
 using Unity.Collections;
-using Unity.Collections.Specialized;
+using Saesentsessis.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
 using Unity.Jobs;
@@ -23,7 +23,7 @@ namespace Game.Simulation
 {
 	[StructLayout(LayoutKind.Sequential)]
 	[NativeContainer]
-	[DebuggerDisplay("Length = {_containerPtr == null ? default : _containerPtr->Length}, Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}")]
+	[DebuggerDisplay("Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}")]
 	public unsafe partial struct NativeEntitySoA : IStructureOfArrays,
 		IDisposable,
 		INativeDisposable,
@@ -48,13 +48,14 @@ namespace Game.Simulation
 		public NativeEntitySoA(int initialCapacity, AllocatorManager.AllocatorHandle allocator,
 			NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
 		{
+			CollectionUtils.CheckAllocator(allocator.Handle);
 			_containerPtr = UnsafeEntitySoA.Create(initialCapacity, ref allocator, options);
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-			CollectionUtils.CheckAllocator(allocator.Handle);
-
-			m_Safety = AtomicSafetyHandle.Create();
-			AtomicSafetyHandle.SetAllowReadOrWriteAccess(m_Safety, true);
+			m_Safety = CollectionHelper.CreateSafetyHandle(allocator);
+			CollectionHelper.SetStaticSafetyId<NativeEntitySoA>(ref m_Safety, ref s_staticSafetyId.Data);
+			// A job that writes to the container may resize it, so arrays fetched before it end as well
+			AtomicSafetyHandle.SetBumpSecondaryVersionOnScheduleWrite(m_Safety, true);
 #endif
 		}
 
@@ -144,7 +145,7 @@ namespace Game.Simulation
 					(fieldPtr, capacity, Unity.Collections.Allocator.None);
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-				NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, m_Safety);
+				NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, SoASafetyHandle.AsView(m_Safety));
 #endif
 				return result;
 			}
@@ -186,13 +187,9 @@ namespace Game.Simulation
 				return;
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-#if UNITY_6000_0_OR_NEWER
 			CollectionHelper.DisposeSafetyHandle(ref m_Safety);
-#else
-			CollectionUtils.DisposeSafetyHandle(ref m_Safety);
-#endif // UNITY_6000_0_OR_NEWER
 #endif // ENABLE_UNITY_COLLECTIONS_CHECKS
-			_containerPtr->Dispose();
+			FreeMemory();
 			_containerPtr = null;
 		}
 
@@ -210,10 +207,33 @@ namespace Game.Simulation
 			if (IsCreated == false)
 				return inputDeps;
 
-			var handle = _containerPtr->Dispose(inputDeps);
+			// The job holds the safety handles, so scheduling it throws if inputDeps misses a job that uses the container.
+			var handle = new DisposeJob { Container = this }.Schedule(inputDeps);
+
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+			AtomicSafetyHandle.Release(m_Safety);
+			m_Safety = default;
+#endif
 			_containerPtr = null;
 
 			return handle;
+		}
+
+		private void FreeMemory()
+		{
+			var allocator = _containerPtr->Allocator;
+			_containerPtr->Dispose();
+
+			if (CollectionUtils.ShouldDeallocate(allocator))
+				AllocatorManager.Free(allocator, _containerPtr);
+		}
+
+		[BurstCompile]
+		private struct DisposeJob : IJob
+		{
+			public NativeEntitySoA Container;
+
+			public void Execute() => Container.FreeMemory();
 		}
 	}
 }

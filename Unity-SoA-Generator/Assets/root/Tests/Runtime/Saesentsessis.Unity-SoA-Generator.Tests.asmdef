@@ -5,7 +5,7 @@
         "UnityEngine.TestRunner",
         "com.saesentsessis.unity-soa-generator.Runtime",
         "Unity.Collections",
-        "Unity.Collections.Specialized",
+        "Saesentsessis.Collections",
         "Unity.Mathematics",
         "Unity.Burst"
     ],

@@ -27,6 +27,7 @@
 ExportedObj/
 .consulo/
 *.csproj
+!StructureOfArraysGenerator.Tests.csproj
 *.unityproj
 *.sln
 *.slnx
