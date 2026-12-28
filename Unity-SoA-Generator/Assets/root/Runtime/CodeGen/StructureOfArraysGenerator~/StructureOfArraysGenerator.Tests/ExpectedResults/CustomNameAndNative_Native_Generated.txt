@@ -13,7 +13,7 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using Unity.Burst;
 using Unity.Collections;
-using Unity.Collections.Specialized;
+using Saesentsessis.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
 using Unity.Jobs;
@@ -192,7 +192,7 @@ namespace Game.Simulation
 			CollectionUtils.DisposeSafetyHandle(ref m_Safety);
 #endif // UNITY_6000_0_OR_NEWER
 #endif // ENABLE_UNITY_COLLECTIONS_CHECKS
-			_containerPtr->Dispose();
+			FreeMemory();
 			_containerPtr = null;
 		}
 
@@ -210,10 +210,33 @@ namespace Game.Simulation
 			if (IsCreated == false)
 				return inputDeps;
 
-			var handle = _containerPtr->Dispose(inputDeps);
+			// The job holds the safety handles, so scheduling it throws if inputDeps misses a job that uses the container.
+			var handle = new DisposeJob { Container = this }.Schedule(inputDeps);
+
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+			AtomicSafetyHandle.Release(m_Safety);
+			m_Safety = default;
+#endif
 			_containerPtr = null;
 
 			return handle;
+		}
+
+		private void FreeMemory()
+		{
+			var allocator = _containerPtr->Allocator;
+			_containerPtr->Dispose();
+
+			if (CollectionUtils.ShouldDeallocate(allocator))
+				AllocatorManager.Free(allocator, _containerPtr);
+		}
+
+		[BurstCompile]
+		private struct DisposeJob : IJob
+		{
+			public NativeEntitySoA Container;
+
+			public void Execute() => Container.FreeMemory();
 		}
 	}
 }

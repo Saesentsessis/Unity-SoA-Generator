@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Unity.Collections;
-using Unity.Collections.Specialized;
+using Saesentsessis.Collections;
 
 namespace Saesentsessis.DOD.SoA
 {

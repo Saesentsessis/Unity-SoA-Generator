@@ -5,19 +5,25 @@
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "com.saesentsessis.unity-soa-generator.Runtime",
-        "com.saesentsessis.unity-soa-generator.Editor"
+        "com.saesentsessis.unity-soa-generator.Editor",
+        "Saesentsessis.Collections",
+        "Unity.Collections",
+        "Unity.Burst",
+        "Unity.Mathematics"
     ],
     "includePlatforms": [
         "Editor"
     ],
     "excludePlatforms": [],
-    "allowUnsafeCode": false,
+    "allowUnsafeCode": true,
     "overrideReferences": true,
     "precompiledReferences": [
         "nunit.framework.dll"
     ],
     "autoReferenced": false,
-    "defineConstraints": [],
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
     "versionDefines": [],
     "noEngineReferences": false
 }

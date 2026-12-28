@@ -25,6 +25,7 @@ public class GeneratorTests
 		        public string StructName { get; set; } = string.Empty;
 		        public string StructNamespace { get; set; } = string.Empty;
 		        public bool GenerateNativeContainer { get; set; } = false;
+		        public bool SafetyHandlePerArray { get; set; } = false;
 
 		        public GenerateSoAAttribute(bool allowFieldHierarchyFlattening = true, bool allowBooleanBitPacking = true)
 		        {
@@ -66,6 +67,42 @@ public class GeneratorTests
 		await test.RunAsync();
 	}
 	
+	[Fact]
+	public async Task SafetyHandlePerArray_GeneratesOneHandlePerArray()
+	{
+		var testCode = AttributesSource + """
+		                                  public struct Nested { public byte Tag; public int Value; }
+
+		                                  [Saesentsessis.DOD.SoA.GenerateSoA(GenerateNativeContainer = true, SafetyHandlePerArray = true)]
+		                                  public struct TestData
+		                                  {
+		                                      public float Speed;
+		                                      public bool IsActive;
+		                                      [Saesentsessis.DOD.SoA.GenerateSoAUniformAccessor]
+		                                      public Nested Child;
+		                                  }
+		                                  """;
+
+		var expectedUnsafe = await File.ReadAllTextAsync(Path.Combine(TestHelper.GetSourceDirectory(), "ExpectedResults", "SafetyHandlePerArray_Unsafe_Generated.txt"));
+		var expectedNative = await File.ReadAllTextAsync(Path.Combine(TestHelper.GetSourceDirectory(), "ExpectedResults", "SafetyHandlePerArray_Native_Generated.txt"));
+
+		var test = new SoAGeneratorTest
+		{
+			TestCode = testCode,
+			CompilerDiagnostics = CompilerDiagnostics.None,
+			TestState =
+			{
+				GeneratedSources =
+				{
+					(typeof(SoAGenerator), "UnsafeTestDataSoA.g.cs", expectedUnsafe),
+					(typeof(SoAGenerator), "NativeTestDataSoA.g.cs", expectedNative)
+				}
+			}
+		};
+
+		await test.RunAsync();
+	}
+
 	[Fact]
 	public async Task BitPacking_GeneratesBitArrays()
 	{

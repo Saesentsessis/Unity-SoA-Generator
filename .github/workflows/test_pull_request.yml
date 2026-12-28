@@ -11,82 +11,39 @@ permissions:
   checks: write
 
 jobs:
-  # --- EDIT MODE ---
+  # --- GENERATOR TESTS (.NET) ---
+  # The expected results are compared as text with Windows line endings, so they run on Windows.
+  test-generator:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
-  test-unity-2022-3-62f3-editmode:
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run the generator's tests
+        run: dotnet test Unity-SoA-Generator/Assets/root/Runtime/CodeGen/StructureOfArraysGenerator~/StructureOfArraysGenerator.Tests/StructureOfArraysGenerator.Tests.csproj
+
+  test-unity:
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - unityVersion: "2022.3.62f3"
+            projectPath: "./Unity-Tests/2022.3.62f3"
+          - unityVersion: "2023.2.22f1"
+            projectPath: "./Unity-Tests/2023.2.22f1"
+          - unityVersion: "6000.3.1f1"
+            projectPath: "./Unity-Tests/6000.3.1f1"
+          - unityVersion: "6000.6.1f1"
+            projectPath: "./Unity-Tests/6000.6.1f1"
+        testMode: [editmode, playmode, standalone]
     uses: ./.github/workflows/test_unity_plugin.yml
     with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "editmode"
+      projectPath: ${{ matrix.config.projectPath }}
+      unityVersion: ${{ matrix.config.unityVersion }}
+      testMode: ${{ matrix.testMode }}
     secrets: inherit
-
-  test-unity-2023-2-22f1-editmode:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "editmode"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-editmode:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "editmode"
-    secrets: inherit
-
-  # --- PLAY MODE ---
-
-  test-unity-2022-3-62f3-playmode:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "playmode"
-    secrets: inherit
-
-  test-unity-2023-2-22f1-playmode:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "playmode"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-playmode:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "playmode"
-    secrets: inherit
-
-  # --- STANDALONE ---
-
-  test-unity-2022-3-62f3-standalone:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2022.3.62f3"
-      unityVersion: "2022.3.62f3"
-      testMode: "standalone"
-    secrets: inherit
-
-  test-unity-2023-2-22f1-standalone:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/2023.2.22f1"
-      unityVersion: "2023.2.22f1"
-      testMode: "standalone"
-    secrets: inherit
-
-  test-unity-6000-3-1f1-standalone:
-    uses: ./.github/workflows/test_unity_plugin.yml
-    with:
-      projectPath: "./Unity-Tests/6000.3.1f1"
-      unityVersion: "6000.3.1f1"
-      testMode: "standalone"
-    secrets: inherit
-
-  # -------------------

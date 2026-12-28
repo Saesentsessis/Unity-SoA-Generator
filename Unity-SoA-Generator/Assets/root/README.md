@@ -71,7 +71,7 @@ This generator is built explicitly from the ground up for **Unity.**
 ## Requirements
 
 - Unity **2022.3** or newer
-- [`com.saesentsessis.unity-collections-specialized`](https://github.com/Saesentsessis/Unity-Collections-Specialized) **0.2.0** or newer
+- [`com.saesentsessis.unity-collections-specialized`](https://github.com/Saesentsessis/Unity-Collections-Specialized) **0.4.0** or newer
 - [`com.unity.collections`](https://docs.unity3d.com/Packages/com.unity.collections@latest) **2.1.4** or newer
 - [`com.unity.burst`](https://docs.unity3d.com/Packages/com.unity.burst@latest) **1.8.0** or newer
 
@@ -90,8 +90,8 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.2.0",
-    "com.saesentsessis.unity-soa-generator": "1.0.2"
+    "com.saesentsessis.unity-collections-specialized": "0.4.0",
+    "com.saesentsessis.unity-soa-generator": "1.1.0"
   },
   "scopedRegistries": [
     {
@@ -108,7 +108,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-SoA-Generator/releases).
-   - _Direct Link:_ [Unity-SoA-Generator-Installer.unitypackage](https://github.com/Saesentsessis/Unity-SoA-Generator/releases/download/1.0.2/Unity-SoA-Generator-Installer.unitypackage)
+   - _Direct Link:_ [Unity-SoA-Generator-Installer.unitypackage](https://github.com/Saesentsessis/Unity-SoA-Generator/releases/download/1.1.0/Unity-SoA-Generator-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -129,7 +129,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 You can specify exact release version of this package like this:
 
 ```
-https://github.com/Saesentsessis/Unity-SoA-Generator.git?path=Unity-SoA-Generator/Assets/root#1.0.2
+https://github.com/Saesentsessis/Unity-SoA-Generator.git?path=Unity-SoA-Generator/Assets/root#1.1.0
 ```
 
 ## Quick Start
@@ -348,6 +348,9 @@ target struct.
 - `GenerateNativeContainer` _(default: false)_<br>
 Instructs the generator to emit the safe `[NativeContainer]` wrapper structure alongside
 the internal unsafe implementation.
+- `SafetyHandlePerArray` _(default: false)_<br>
+Gives every array of the native container a safety handle of its own. Only has an effect
+together with `GenerateNativeContainer`. See [Safety handle per array](#safety-handle-per-array).
 
 ### `[GenerateSoAUniformAccessor]`
 
@@ -406,6 +409,32 @@ every generated `ConvertExistingDataToSoA`.
 If `GenerateNativeContainer = true` is specified, the `Native{Name}SoA` container mirrors
 this API but replaces raw pointers with `NativeArray<T>` and `NativeBitArray`, integrating
 directly with `AtomicSafetyHandle` for deterministic race-condition detection in Job System.
+
+### Safety handle per array
+
+By default, all arrays of a native container share one `AtomicSafetyHandle`: for the job
+system, a job that writes one array writes all of them, so two jobs on different arrays need
+a dependency. With `SafetyHandlePerArray = true`, each array is tracked on its own:
+
+```C#
+[GenerateSoA(GenerateNativeContainer = true, SafetyHandlePerArray = true)]
+public struct Particle
+{
+    public float3 Position;
+    public float Age;
+}
+
+// Both jobs run at the same time, without [NativeDisableContainerSafetyRestriction].
+JobHandle move = new MoveJob { Positions = particles.Position }.Schedule(count, 64);
+JobHandle age = new AgeJob { Ages = particles.Age }.Schedule(count, 64);
+```
+
+- Two jobs that write the same array still need a dependency, and so does a job that gets the
+whole container.
+- `SetCapacity` and `Dispose` need every array to be free. Arrays fetched before a capacity
+change can't be used afterwards.
+- The handles only exist where collections checks do: in the Editor and in builds with
+`ENABLE_UNITY_COLLECTIONS_CHECKS`. Without them, the container is the same as before.
 
 ## License
 

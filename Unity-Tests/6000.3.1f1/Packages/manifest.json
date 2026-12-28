@@ -48,5 +48,8 @@
         "org.nuget"
       ]
     }
+  ],
+  "testables": [
+    "com.saesentsessis.unity-soa-generator"
   ]
 }

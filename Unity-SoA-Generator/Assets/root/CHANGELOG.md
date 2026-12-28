@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-28
+
+### Added
+
+- `SafetyHandlePerArray` for `[GenerateSoA]`: gives every array of the native container its own `AtomicSafetyHandle`, so jobs that use different arrays of one container can run at the same time. Off by default.
+
+### Changed
+
+- Raised `com.saesentsessis.unity-collections-specialized` dependency from 0.2.0 to 0.4.0, which renamed its namespace and assembly from `Unity.Collections.Specialized` to `Saesentsessis.Collections`. The runtime assembly and the generated code use the new names.
+  - **Migration:** the generator's own API is unchanged. If your code uses Unity Collections Specialized directly, replace `using Unity.Collections.Specialized;` with `using Saesentsessis.Collections;`, and the assembly name in assembly definitions that reference it by name.
+- `Dispose(JobHandle)` of native containers throws if the given dependency misses a job that uses the container, like Unity's own containers. Before, the memory was freed while that job was still running.
+
+### Fixed
+
+- Compile errors in projects with `com.saesentsessis.unity-collections-specialized` 0.4.0 or newer.
+- Bit arrays of native containers reported eight times their real length, so a loop up to `Length` wrote past the end of the container's memory.
+- Native containers never freed the small block that describes them, and `Dispose(JobHandle)` never released the safety handle.
+- SoA Preview window: the button that shows a struct's script was blank on Unity 2022.3, and texts covered each other in narrow windows.
+- Installer: installs without the Unity Test Framework, and in projects that already have an OpenUPM registry under another name.
+
 ## [1.0.2] - 2026-08-05
 
 ### Added
@@ -37,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Included documentation and example usage.
 - Editor window to preview generated SoA information.
 
+[1.1.0]: https://github.com/Saesentsessis/Unity-SoA-Generator/compare/1.0.2...1.1.0
 [1.0.2]: https://github.com/Saesentsessis/Unity-SoA-Generator/compare/1.0.1...1.0.2
 [1.0.1]: https://github.com/Saesentsessis/Unity-SoA-Generator/compare/1.0.0...1.0.1
 [1.0.0]: https://github.com/Saesentsessis/Unity-SoA-Generator/releases/tag/1.0.0

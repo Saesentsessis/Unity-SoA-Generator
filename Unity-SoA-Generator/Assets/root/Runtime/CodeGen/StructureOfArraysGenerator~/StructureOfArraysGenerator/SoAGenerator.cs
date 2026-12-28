@@ -17,10 +17,13 @@ public class SoAGenerator : IIncrementalGenerator
     private const string OverrideNamePropertyName = "StructName";
     private const string OverrideNamespacePropertyName = "StructNamespace";
     private const string GenerateNativeContainerPropertyName = "GenerateNativeContainer";
+    private const string SafetyHandlePerArrayPropertyName = "SafetyHandlePerArray";
     
     private const string GenerateSoAUniformAccessorAttributeName = "GenerateSoAUniformAccessorAttribute";
     private const string GenerateSoAUniformAccessorAttributeShortName = "GenerateSoAUniformAccessor";
     
+    private const string ContainerSafetyName = "__containerSafety";
+
     private static readonly SymbolDisplayFormat TypeFormat = new SymbolDisplayFormat(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted, // Removes 'global::'
         typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
@@ -87,6 +90,7 @@ public class SoAGenerator : IIncrementalGenerator
         var name = ExtractNamedArgumentOrNull<string>(soaAttribute.NamedArguments, OverrideNamePropertyName);
         var @namespace = ExtractNamedArgumentOrNull<string>(soaAttribute.NamedArguments, OverrideNamespacePropertyName);
         var generateNativeContainer = ExtractNamedArgumentOrDefault<bool>(soaAttribute.NamedArguments, GenerateNativeContainerPropertyName);
+        var safetyHandlePerArray = ExtractNamedArgumentOrDefault<bool>(soaAttribute.NamedArguments, SafetyHandlePerArrayPropertyName);
 
         name ??= structSymbol.Name + "SoA";
         
@@ -98,6 +102,7 @@ public class SoAGenerator : IIncrementalGenerator
             name,
             @namespace,
             generateNativeContainer,
+            safetyHandlePerArray,
             fields.ToImmutableArray(),
             flags.ToImmutableArray(),
             accessors.ToImmutableArray()
@@ -392,7 +397,7 @@ public class SoAGenerator : IIncrementalGenerator
                 using System.Diagnostics;
                 using Unity.Burst;
                 using Unity.Collections;
-                using Unity.Collections.Specialized;
+                using Saesentsessis.Collections;
                 using Unity.Collections.LowLevel.Unsafe;
                 using Unity.Mathematics;
                 using Unity.Jobs;
@@ -971,7 +976,7 @@ public class SoAGenerator : IIncrementalGenerator
                 using System.Diagnostics;
                 using Unity.Burst;
                 using Unity.Collections;
-                using Unity.Collections.Specialized;
+                using Saesentsessis.Collections;
                 using Unity.Collections.LowLevel.Unsafe;
                 using Unity.Mathematics;
                 using Unity.Jobs;
@@ -983,9 +988,29 @@ public class SoAGenerator : IIncrementalGenerator
             writer.Append("namespace ").AppendLine(metadata.Namespace)
                 .OpenScope();
         
-        writer.AppendLine("[StructLayout(LayoutKind.Sequential)]")
-            .AppendLine("[NativeContainer]")
-            .AppendLine("[DebuggerDisplay(\"Length = {_containerPtr == null ? default : _containerPtr->Length}, Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}\")]")
+        // With a handle per array the container itself is no native container: the job system tracks one handle per
+        // native container, so each handle sits in one of its own (SoASafetyHandle).
+        var perArray = metadata.SafetyHandlePerArray;
+        var fieldSafetyNames = Array.Empty<string>();
+        var flagSafetyNames = Array.Empty<string>();
+        var safetyNames = Array.Empty<string>();
+
+        if (perArray)
+        {
+            fieldSafetyNames = fields.Select(f => $"{f.Path}Safety").ToArray();
+            flagSafetyNames = flags.Select(f => $"{f.Path}Safety").ToArray();
+            safetyNames = new[] { ContainerSafetyName }.Concat(fieldSafetyNames).Concat(flagSafetyNames).ToArray();
+        }
+
+        writer.AppendLine("[StructLayout(LayoutKind.Sequential)]");
+
+        if (perArray)
+            writer.AppendLine("[DebuggerDisplay(\"Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}\")]");
+        else
+            writer.AppendLine("[NativeContainer]")
+                .AppendLine("[DebuggerDisplay(\"Length = {_containerPtr == null ? default : _containerPtr->Length}, Capacity = {_containerPtr == null ? default : _containerPtr->Capacity}\")]");
+
+        writer
             .Append("public unsafe partial struct ").Append(nativeStructName).AppendLine(" : IStructureOfArrays,").IncrementIndent()
             .AppendLine("IDisposable,")
             .AppendLine("INativeDisposable,")
@@ -996,12 +1021,33 @@ public class SoAGenerator : IIncrementalGenerator
         
         #region Instance
 
-        writer.AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("// State field to track the safety handle lifecycle. Should be called")
-            .AppendLine("// exactly \"m_Safety\", as Unity searches this field by name.")
-            .AppendLine("internal AtomicSafetyHandle m_Safety;")
-            .Append("internal static readonly SharedStatic<int> s_staticSafetyId = SharedStatic<int>.GetOrCreate<").Append(nativeStructName).AppendLine(">();")
-            .AppendLineRaw("#endif")
+        writer.AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS");
+
+        if (perArray)
+        {
+            writer.AppendLine("/// <summary>")
+                .AppendLine("/// A fixed array of safety handles: one for the container itself (its capacity and memory), then one per array.")
+                .AppendLine("/// Fields, because C# has no fixed buffers of structs and the job system finds handles through fields.")
+                .AppendLine("/// </summary>")
+                .AppendLine("[StructLayout(LayoutKind.Sequential)]")
+                .AppendLine("private struct SafetyHandles")
+                .OpenScope();
+
+            foreach (var safetyName in safetyNames)
+                writer.Append("public SoASafetyHandle ").Append(safetyName).AppendLine(";");
+
+            writer.CloseScope()
+                .AppendLine()
+                .Append("private const int SafetyHandleCount = ").Append(safetyNames.Length.ToString()).AppendLine(";")
+                .AppendLine("private SafetyHandles _safety;");
+        }
+        else
+            writer.AppendLine("// State field to track the safety handle lifecycle. Should be called")
+                .AppendLine("// exactly \"m_Safety\", as Unity searches this field by name.")
+                .AppendLine("internal AtomicSafetyHandle m_Safety;")
+                .Append("internal static readonly SharedStatic<int> s_staticSafetyId = SharedStatic<int>.GetOrCreate<").Append(nativeStructName).AppendLine(">();");
+
+        writer.AppendLineRaw("#endif")
             .AppendLine()
             .AppendLine("[NativeDisableUnsafePtrRestriction]")
             .Append("private ").Append(unsafeStructName).AppendLine("* _containerPtr;");
@@ -1009,6 +1055,10 @@ public class SoAGenerator : IIncrementalGenerator
         #endregion // Instance
         
         #endregion // Fields
+
+        var structureReadCheck = perArray
+            ? $"_safety.{ContainerSafetyName}.CheckRead();"
+            : "AtomicSafetyHandle.CheckReadAndThrow(m_Safety);";
 
         #region Constructors
 
@@ -1026,10 +1076,17 @@ public class SoAGenerator : IIncrementalGenerator
             .AppendLine()
             .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
             .AppendLine("CollectionUtils.CheckAllocator(allocator.Handle);")
-            .AppendLine()
-            .AppendLine("m_Safety = AtomicSafetyHandle.Create();")
-            .AppendLine("AtomicSafetyHandle.SetAllowReadOrWriteAccess(m_Safety, true);")
-            .AppendLineRaw("#endif")
+            .AppendLine();
+
+        if (perArray)
+            writer.AppendLine("_safety = default;")
+                .AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.Create((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent();
+        else
+            writer.AppendLine("m_Safety = AtomicSafetyHandle.Create();")
+                .AppendLine("AtomicSafetyHandle.SetAllowReadOrWriteAccess(m_Safety, true);");
+
+        writer.AppendLineRaw("#endif")
             .CloseScope();
 
         #endregion // Constructors
@@ -1066,15 +1123,23 @@ public class SoAGenerator : IIncrementalGenerator
             .AppendLine("readonly get")
             .OpenScope()
             .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);")
+            .AppendLine(structureReadCheck)
             .AppendLineRaw("#endif")
             .AppendLine("return CollectionUtils.AssumePositive(_containerPtr->Capacity);")
             .CloseScope()
             .AppendLine("set")
             .OpenScope()
-            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("AtomicSafetyHandle.CheckWriteAndBumpSecondaryVersion(m_Safety);")
-            .AppendLineRaw("#endif")
+            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS");
+
+        if (perArray)
+        {
+            writer.AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.CheckWriteAndInvalidateViews((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent();
+        }
+        else
+            writer.AppendLine("AtomicSafetyHandle.CheckWriteAndBumpSecondaryVersion(m_Safety);");
+
+        writer.AppendLineRaw("#endif")
             .AppendLine("_containerPtr->SetCapacity(value);")
             .CloseScope()
             .CloseScope();
@@ -1113,7 +1178,7 @@ public class SoAGenerator : IIncrementalGenerator
             .AppendLine("get")
             .OpenScope()
             .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);")
+            .AppendLine(structureReadCheck)
             .AppendLineRaw("#endif")
             .AppendLine("return CollectionUtils.AssumePositive(_containerPtr->ByteSize);")
             .CloseScope()
@@ -1139,7 +1204,7 @@ public class SoAGenerator : IIncrementalGenerator
                 .AppendLine("get")
                 .OpenScope()
                 .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-                .AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);")
+                .AppendLine(structureReadCheck)
                 .AppendLineRaw("#endif")
                 .Append("var fieldPtr = _containerPtr->").Append(fieldPtrName).AppendLine(";")
                 .AppendLine("var capacity = _containerPtr->Capacity;")
@@ -1147,7 +1212,9 @@ public class SoAGenerator : IIncrementalGenerator
                 .AppendLine("(fieldPtr, capacity, Unity.Collections.Allocator.None);").DecrementIndent()
                 .AppendLine()
                 .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-                .AppendLine("NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, m_Safety);")
+                .AppendLine(perArray
+                    ? $"NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, _safety.{fieldSafetyNames[i]}.AsView());"
+                    : "NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, m_Safety);")
                 .AppendLineRaw("#endif")
                 .AppendLine("return result;")
                 .CloseScope()
@@ -1170,12 +1237,14 @@ public class SoAGenerator : IIncrementalGenerator
                 .AppendLine("get")
                 .OpenScope()
                 .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-                .AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);")
+                .AppendLine(structureReadCheck)
                 .AppendLineRaw("#endif")
                 .Append("var unsafeResult = _containerPtr->").Append(flagBitArrayName).AppendLine(";")
-                .AppendLine("var result = NativeBitArrayUnsafeUtility.ConvertExistingDataToNativeBitArray(unsafeResult.Ptr, unsafeResult.Capacity, AllocatorManager.None);")
+                .AppendLine("var result = NativeBitArrayUnsafeUtility.ConvertExistingDataToNativeBitArray(unsafeResult.Ptr, unsafeResult.Capacity / 8, AllocatorManager.None);")
                 .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-                .AppendLine("NativeBitArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, m_Safety);")
+                .AppendLine(perArray
+                    ? $"NativeBitArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, _safety.{flagSafetyNames[i]}.AsView());"
+                    : "NativeBitArrayUnsafeUtility.SetAtomicSafetyHandle(ref result, m_Safety);")
                 .AppendLineRaw("#endif")
                 .AppendLine("return result;")
                 .CloseScope()
@@ -1195,9 +1264,17 @@ public class SoAGenerator : IIncrementalGenerator
                 .AppendLine("[MethodImpl(MethodImplOptions.AggressiveInlining)]")
                 .Append("public ").Append(accessor.TypeName).Append(" Get").Append(accessor.Name).AppendLine("(int index)")
                 .OpenScope()
-                .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-                .AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);")
-                .AppendLineRaw("#endif")
+                .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS");
+
+            if (perArray)
+            {
+                writer.AppendLine(structureReadCheck);
+                WriteReadChecks(writer, accessor.Nodes);
+            }
+            else
+                writer.AppendLine("AtomicSafetyHandle.CheckReadAndThrow(m_Safety);");
+
+            writer.AppendLineRaw("#endif")
                 .Append("return _containerPtr->Get").Append(accessor.Name).AppendLine("(index);")
                 .CloseScope();
         }
@@ -1235,53 +1312,8 @@ public class SoAGenerator : IIncrementalGenerator
             .Append("public static bool operator ==(").Append(nativeStructName).Append(" left, ").Append(nativeStructName).AppendLine(" right) => left.Equals(right);")
             .Append("public static bool operator !=(").Append(nativeStructName).Append(" left, ").Append(nativeStructName).AppendLine(" right) => !left.Equals(right);");
 
-        // Dispose method
-        writer.AppendLine()
-            .AppendLine("/// <summary>")
-            .AppendLine("/// Releases all resources (memory and safety handles).")
-            .AppendLine("/// </summary>")
-            .AppendLine("public void Dispose()")
-            .OpenScope()
-            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("if (AtomicSafetyHandle.IsDefaultValue(m_Safety) == false)").IncrementIndent()
-            .AppendLine("AtomicSafetyHandle.CheckExistsAndThrow(m_Safety);").DecrementIndent()
-            .AppendLineRaw("#endif")
-            .AppendLine("if (IsCreated == false)").IncrementIndent()
-            .AppendLine("return;").DecrementIndent()
-            .AppendLine()
-            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLineRaw("#if UNITY_6000_0_OR_NEWER")
-            .AppendLine("CollectionHelper.DisposeSafetyHandle(ref m_Safety);")
-            .AppendLineRaw("#else")
-            .AppendLine("CollectionUtils.DisposeSafetyHandle(ref m_Safety);")
-            .AppendLineRaw("#endif // UNITY_6000_0_OR_NEWER")
-            .AppendLineRaw("#endif // ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("_containerPtr->Dispose();")
-            .AppendLine("_containerPtr = null;")
-            .CloseScope();
-        
-        // Dispose method (Native)
-        writer.AppendLine()
-            .AppendLine("/// <summary>")
-            .AppendLine("/// Creates and schedules a job that releases all resources (memory and safety handles) of this collection.")
-            .AppendLine("/// </summary>")
-            .AppendLine("/// <param name=\"inputDeps\">The dependency for the new job.</param>")
-            .AppendLine("/// <returns>The handle of the new job. The job depends upon `inputDeps` and releases all resources (memory and safety handles) of this collection.</returns>")
-            .AppendLine("public JobHandle Dispose(JobHandle inputDeps)")
-            .OpenScope()
-            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
-            .AppendLine("if (AtomicSafetyHandle.IsDefaultValue(m_Safety) == false)").IncrementIndent()
-            .AppendLine("AtomicSafetyHandle.CheckExistsAndThrow(m_Safety);").DecrementIndent()
-            .AppendLineRaw("#endif")
-            .AppendLine("if (IsCreated == false)").IncrementIndent()
-            .AppendLine("return inputDeps;").DecrementIndent()
-            .AppendLine()
-            .AppendLine("var handle = _containerPtr->Dispose(inputDeps);")
-            .AppendLine("_containerPtr = null;")
-            .AppendLine()
-            .AppendLine("return handle;")
-            .CloseScope();
-        
+        WriteNativeDispose(writer, nativeStructName, perArray);
+
         #endregion // Methods
         
         writer.CloseScope();
@@ -1294,6 +1326,123 @@ public class SoAGenerator : IIncrementalGenerator
         #endregion // Native Generation
     }
     
+    /// <summary>
+    /// Both Dispose methods of a native container.
+    /// </summary>
+    private static void WriteNativeDispose(CodeBuilder writer, string nativeStructName, bool perArray)
+    {
+        // Dispose method
+        writer.AppendLine()
+            .AppendLine("/// <summary>")
+            .AppendLine("/// Releases all resources (memory and safety handles).")
+            .AppendLine("/// </summary>")
+            .AppendLine("public void Dispose()")
+            .OpenScope();
+
+        if (perArray == false)
+            WriteExistsCheck(writer);
+
+        writer.AppendLine("if (IsCreated == false)").IncrementIndent()
+            .AppendLine("return;").DecrementIndent()
+            .AppendLine()
+            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS");
+
+        if (perArray)
+            writer.AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.CheckDeallocateAndRelease((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent();
+        else
+            writer.AppendLineRaw("#if UNITY_6000_0_OR_NEWER")
+                .AppendLine("CollectionHelper.DisposeSafetyHandle(ref m_Safety);")
+                .AppendLineRaw("#else")
+                .AppendLine("CollectionUtils.DisposeSafetyHandle(ref m_Safety);")
+                .AppendLineRaw("#endif // UNITY_6000_0_OR_NEWER");
+
+        writer.AppendLineRaw("#endif // ENABLE_UNITY_COLLECTIONS_CHECKS")
+            .AppendLine("FreeMemory();")
+            .AppendLine("_containerPtr = null;")
+            .CloseScope();
+
+        // Dispose method (Native)
+        writer.AppendLine()
+            .AppendLine("/// <summary>")
+            .AppendLine("/// Creates and schedules a job that releases all resources (memory and safety handles) of this collection.")
+            .AppendLine("/// </summary>")
+            .AppendLine("/// <param name=\"inputDeps\">The dependency for the new job.</param>")
+            .AppendLine("/// <returns>The handle of the new job. The job depends upon `inputDeps` and releases all resources (memory and safety handles) of this collection.</returns>")
+            .AppendLine("public JobHandle Dispose(JobHandle inputDeps)")
+            .OpenScope();
+
+        if (perArray == false)
+            WriteExistsCheck(writer);
+
+        writer.AppendLine("if (IsCreated == false)").IncrementIndent()
+            .AppendLine("return inputDeps;").DecrementIndent()
+            .AppendLine()
+            .AppendLine("// The job holds the safety handles, so scheduling it throws if inputDeps misses a job that uses the container.")
+            .AppendLine("var handle = new DisposeJob { Container = this }.Schedule(inputDeps);")
+            .AppendLine()
+            .AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS");
+
+        if (perArray)
+            writer.AppendLine("fixed (SafetyHandles* handles = &_safety)").IncrementIndent()
+                .AppendLine("SoASafetyHandle.Release((SoASafetyHandle*)handles, SafetyHandleCount);").DecrementIndent();
+        else
+            writer.AppendLine("AtomicSafetyHandle.Release(m_Safety);")
+                .AppendLine("m_Safety = default;");
+
+        writer.AppendLineRaw("#endif")
+            .AppendLine("_containerPtr = null;")
+            .AppendLine()
+            .AppendLine("return handle;")
+            .CloseScope();
+
+        writer.AppendLine()
+            .AppendLine("private void FreeMemory()")
+            .OpenScope()
+            .AppendLine("var allocator = _containerPtr->Allocator;")
+            .AppendLine("_containerPtr->Dispose();")
+            .AppendLine()
+            .AppendLine("if (CollectionUtils.ShouldDeallocate(allocator))").IncrementIndent()
+            .AppendLine("AllocatorManager.Free(allocator, _containerPtr);").DecrementIndent()
+            .CloseScope()
+            .AppendLine()
+            .AppendLine("[BurstCompile]")
+            .AppendLine("private struct DisposeJob : IJob")
+            .OpenScope()
+            .Append("public ").Append(nativeStructName).AppendLine(" Container;")
+            .AppendLine()
+            .AppendLine("public void Execute() => Container.FreeMemory();")
+            .CloseScope();
+    }
+
+    private static void WriteExistsCheck(CodeBuilder writer)
+    {
+        writer.AppendLineRaw("#if ENABLE_UNITY_COLLECTIONS_CHECKS")
+            .AppendLine("if (AtomicSafetyHandle.IsDefaultValue(m_Safety) == false)").IncrementIndent()
+            .AppendLine("AtomicSafetyHandle.CheckExistsAndThrow(m_Safety);").DecrementIndent()
+            .AppendLineRaw("#endif");
+    }
+
+    /// <summary>
+    /// Read checks for the arrays an accessor reads: every leaf of its nodes.
+    /// </summary>
+    private static void WriteReadChecks(CodeBuilder writer, IReadOnlyList<AccessorField> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.HasChildren)
+            {
+                WriteReadChecks(writer, node.Children);
+                continue;
+            }
+
+            var suffix = node.IsFlag && node.LeafPointerName.EndsWith("BitArray") ? "BitArray" : "Ptr";
+            var path = node.LeafPointerName.Substring(0, node.LeafPointerName.Length - suffix.Length);
+
+            writer.Append("_safety.").Append(path).AppendLine("Safety.CheckRead();");
+        }
+    }
+
     private static void WriteNodes(CodeBuilder writer, IReadOnlyList<AccessorField> nodes)
     {
         if (nodes.Count == 0)
